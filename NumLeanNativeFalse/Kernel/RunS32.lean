@@ -91,7 +91,7 @@ def tests (seed fuzz : Nat) : List Test :=
   let chunk := 50
   (List.range ((fuzz + chunk - 1) / chunk)).map fun c =>
     mk here% s!"random-stores/{seed + c * chunk}" .plumbing Gaps.printedStore
-      s!"{min chunk (fuzz - c * chunk)} random float-free store kernels from seed {seed + c * chunk}, each at 2 parameter sets."
+      s!"Generates {min chunk (fuzz - c * chunk)} random scatter kernels from seed {seed + c * chunk}: every work item writes values to computed positions of the output. Checks the GPU against plain Lean, for the cases where no two items write to the same place."
       (randomStores (seed + c * chunk) (min chunk (fuzz - c * chunk)))
       (assumes := some "independence on the device tensors while searching (decided on the host tensors; decided on the device when a difference is found)")
 

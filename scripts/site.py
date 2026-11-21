@@ -298,16 +298,16 @@ footer code { color: var(--fg); }
   </section>
 
   <section>
-    <h2>Gaps: what is believed and not proved</h2>
+    <h2>Beliefs under test: what the compiled code is trusted to do</h2>
     <div class="scroll"><table id="gaps"></table></div>
-    <p class="note" style="margin-top:0.5rem">A gap is not one declaration: click one for the declarations involved, and to see only its tests.</p>
+    <p class="note" style="margin-top:0.5rem">Click a belief for the declarations it involves, and to see only its tests.</p>
   </section>
 
   <section>
     <h2>Tests</h2>
     <div class="controls">
       <div class="chips" id="layerChips" role="group" aria-label="Layers"></div>
-      <label>group by <select id="groupBy"><option value="gap">gap</option><option value="target">entry point</option><option value="layer">layer</option></select></label>
+      <label>group by <select id="groupBy"><option value="gap">belief</option><option value="target">function called</option><option value="layer">layer</option></select></label>
       <label class="check"><input type="checkbox" id="onlyFalse"> refuted somewhere</label>
       <label class="check"><input type="checkbox" id="onlyDiff"> runs disagree</label>
       <button class="btn" type="button" id="gapClear" hidden>All gaps</button>
@@ -476,8 +476,10 @@ $("onlyDiff").onchange = (e) => { state.onlyDiff = e.target.checked; save(); dra
 
 const tip = $("tip");
 function showTip(t, at) {
-  tip.replaceChildren(el("b", null, t.name), document.createTextNode(t.doc));
-  const g = DATA.gaps[t.gap]; tip.append(el("em", null, (g ? "Attacks: " + g.claim + ". " : "") + "Click for the code."));
+  const g = DATA.gaps[t.gap];
+  tip.replaceChildren(document.createTextNode(t.doc));
+  if (g) tip.append(el("em", null, "It tests the belief: " + g.claim + "."));
+  tip.append(el("em", null, "Click for details and the code."));
   tip.hidden = false;
   const b = at.getBoundingClientRect(); const w = Math.min(416, window.innerWidth - 24);
   tip.style.left = Math.max(12, Math.min(b.left, window.innerWidth - w - 12)) + "px";
@@ -546,11 +548,11 @@ function showDetail(t, r) {
     if (url) { const a = el("a", null, text); a.href = url; a.target = "_blank"; a.rel = "noopener"; dd.append(a); } else dd.append(el("span", mono ? "mono" : null, text));
     dl.append(el("dt", null, k), dd); };
   const g = DATA.gaps[t.gap];
-  if (g) row("attacks", g.claim + " (" + g.kind + ")");
+  if (g) row("the belief it tests", g.claim);
   row("the test", t.src, t.src_url, true);
-  row("goes in through", t.target, t.target_url, true);
-  row("what runs instead", t.body, t.body_url, true);
-  row("a difference refutes", t.breaks, null, true);
+  row("what it calls", t.target, t.target_url, true);
+  row("the compiled code behind it", t.body, t.body_url, true);
+  row("the theorem a difference contradicts", t.breaks, null, true);
   row("assumes, without a proof", t.assumes);
   d.append(dl);
   if (g) d.append(declList(g));

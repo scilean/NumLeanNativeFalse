@@ -12,7 +12,7 @@ namespace NumLeanNativeFalse.Gaps
 /-- The per-element kernel that is launched is the text of a printer. -/
 def printedKernel : Gap where
   id := "printed-kernel"
-  claim := "The printed OpenCL kernel computes the semantics of the kernel"
+  claim := "The OpenCL code generated for a kernel computes what the kernel means in Lean"
   kind := "printed code"
   doc := "Kernel.toOpenCL is safe Lean that builds a string; a device compiles and runs it in place of \
     Kernel.evalTensor. Nothing relates the text to the semantics: the integer operations, the loops, the \
@@ -24,7 +24,7 @@ def printedKernel : Gap where
 /-- The same for store kernels, with an analysis that has no proof. -/
 def printedStore : Gap where
   id := "printed-store-kernel"
-  claim := "The printed store kernel computes the stores of the semantics"
+  claim := "The OpenCL code generated for a scatter kernel writes what the kernel means in Lean"
   kind := "printed code"
   doc := "StoreKernel.toOpenCL is run in place of StoreKernel.evalTensor. The machine integers of a launch are \
     chosen by StoreKernel.intWidth when the polynomial test does not give 32 bits, and that interval analysis has \
@@ -37,7 +37,7 @@ def printedStore : Gap where
 /-- The same for work-group programs: local memory and barriers. -/
 def printedWorkGroup : Gap where
   id := "printed-work-group"
-  claim := "The printed work-group program computes the stores of the semantics"
+  claim := "The OpenCL code generated for a work-group program writes what the program means in Lean"
   kind := "printed code"
   doc := "WKernel.toOpenCL is run in place of WKernel.evalTensor: one kernel with __local arrays and barriers \
     that the printer places, and loads whose bounds tests it leaves out when the range analysis allows."
@@ -47,7 +47,7 @@ def printedWorkGroup : Gap where
 /-- A launch can fail, and the logical model has no failure. -/
 def refusedLaunch : Gap where
   id := "refused-launch"
-  claim := "A launch that the device or the runtime refuses does not return a value"
+  claim := "When the GPU refuses to run a kernel, the program stops instead of returning a made-up result"
   kind := "error handling"
   doc := "CLBuffer.launchRaw reports a failure (too many arguments, a build error, a work-group size the device \
     does not have, no memory) with lean_panic_fn: a message on stderr, and the output buffers as they were. The \
@@ -58,7 +58,7 @@ def refusedLaunch : Gap where
 /-- An integer buffer is two unrelated things. -/
 def intBufferStorage : Gap where
   id := "int-buffer-storage"
-  claim := "The storage of an integer buffer holds the elements of the buffer"
+  claim := "The bytes stored for an integer array are the values the proofs say it holds"
   kind := "believed data"
   doc := "AnyBuf.ints (and u32s, u64s) takes the logical elements and the storage a device reads as independent \
     fields, and its size as a third. Every proof it asks for is about the elements. The semantics reads the \
@@ -71,7 +71,7 @@ def intBufferStorage : Gap where
 /-- A work-group launch assumes a shape of program that nothing checks. -/
 def oneOutput : Gap where
   id := "work-group-outputs"
-  claim := "A work-group program that is launched has exactly one output, of reals"
+  claim := "A work-group program handed to the GPU has exactly one output array"
   kind := "printed code"
   doc := "WKernel.run passes one output buffer and one size; WKernel.toOpenCL prints a pointer and a size for \
     every entry of sig.outs. WKernel.launchWidth, which decides whether the printed kernel may run, does not look \
@@ -83,7 +83,7 @@ def oneOutput : Gap where
 /-- The logical model of a device scalar is the host scalar. -/
 def deviceScalar : Gap where
   id := "device-scalar"
-  claim := "An operation on device scalars gives the bits of the same operation on the host"
+  claim := "A floating-point operation on the GPU gives exactly the bits of the same operation on the CPU"
   kind := "model of the device"
   doc := "CLFloat32 is a structure around a host Float32, and every operation on it is logically the host's \\
     (CLFloat32.toHost_add, toHost_exp, …); at run time an operation on scalars that are on the device is a \\
@@ -95,7 +95,7 @@ def deviceScalar : Gap where
 /-- The integers of the semantics have no bound; the device has 32 or 64 bits. -/
 def machineIntegers : Gap where
   id := "machine-integers"
-  claim := "The machine integers chosen for a launch compute the unbounded integers of the semantics"
+  claim := "The 32-bit or 64-bit integers chosen for a launch behave like Lean's unbounded integers, and choosing them ends"
   kind := "analysis"
   doc := "`int` is the mathematical integers. A launch picks 32-bit or 64-bit machine integers when an analysis \
     bounds every integer of the kernel (a polynomial in the numbers of the launch, else intervals), and runs the \

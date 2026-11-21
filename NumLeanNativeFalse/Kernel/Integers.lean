@@ -154,49 +154,49 @@ def tests : List Test :=
   let x := v32 (marks 64)
   let xs : Ins Float32 [.real] := (x, ())
   [ mk here% "product" .plumbing
-      "`(a + gid) * b` and its quotient by `b`, with `a` and `b` around the square roots of `2^31` and `2^63` and at the ends of both ranges; the width of the launch is checked against the product."
+      "Multiplies integers just below and just above what fits in 32 and in 64 bits. Lean's integers have no limit; the GPU has 32-bit and 64-bit ones, and NumLean picks a width for each launch. Checks the results, and that the width picked is wide enough."
       (sweep mulK rfl xs 3 fun a b i => [a, b, a + i, (a + i) * b]),
     mk here% "difference-negation" .plumbing
-      "`(a - gid) - b` and `-(a + gid)` at the ends of the ranges (the negation of the least integer does not fit)."
+      "Subtractions and negations at the limits of 32-bit and 64-bit integers (negating the most negative number does not fit). Checks the results and the width picked."
       (sweep subNegK rfl xs 3 fun a b i => [a, b, a - i, a - i - b, a + i, -(a + i)]),
     mk here% "quotient-remainder" .plumbing
-      "`/` and `%` toward zero at the ends of the ranges, by `0`, `-1` and the least integer."
+      "Division and remainder at the limits of the integer ranges, including division by 0 and by -1, where C and Lean have different habits."
       (sweep divModK rfl xs 3 fun a b i => [a, b, a + i, b - i, (a + i).tdiv (b - i), (a + i).tmod (b - i)]),
-    mk here% "min-max-compare" .plumbing "`min`, `max` and the comparisons at the ends of the ranges."
+    mk here% "min-max-compare" .plumbing "min, max and comparisons of integers at the limits of the 32-bit and 64-bit ranges."
       (sweep minMaxK rfl xs 3 fun a b i => [a, b, a - i, b + i, max a (b + i) - min (a - i) b]),
     mk here% "loop-bounds" .plumbing
-      "A loop from `a` to `a + 3` with `a` at the ends of the ranges: the bound `a + 3` is an integer of the kernel even where the counter never reaches it."
+      "A loop whose start and end sit at the limits of the integer range, where the end itself may not fit even though the counter never reaches it."
       (sweep loopK rfl xs 3 fun a b _ => [a, b, a + 3]),
     mk here% "index-round-trip" .plumbing
-      "`x[(gid + a) * b - a * b - gid * b + gid]`: the index is `gid`, by way of products that leave the machine integers."
+      "Computes an array index by way of intermediate values far larger than the index itself. With too narrow an integer the intermediate would overflow and the wrong entry would be read."
       (sweep indexK rfl xs 5 fun a b i => [a, b, i + a, (i + a) * b, a * b, (i + a) * b - a * b, i * b]),
     mk here% "integer-to-real" .exactCore
-      "`real(a + gid * b)` up to `2^63`: above `2^24` the conversion rounds, and the device must round as the model does."
+      "Converts large integers to floats. Above 2^24 a 32-bit float cannot hold every integer, so the conversion rounds; the GPU must round the way Lean does."
       (sweep toRealK rfl xs 6 fun a b i => [a, b, i * b, a + i * b]),
     mk here% "unsigned-conversions" .plumbing
-      "`u32(i)` and `u64(i)` of negative and large integers, `widen`, `narrow`, shifts by the width and more, wrapping products; the result is below `2^24`."
+      "Conversions between signed integers and unsigned 32-bit and 64-bit ones, bit shifts by more than the width, and products that wrap around."
       (sweep unsignedK rfl xs 6 fun a b i => [a, b, a + i, b - i]),
     mk here% "unsigned-to-integer" .plumbing
-      "`int(u)` of a `u32` up to `2^32 - 1`, then integer arithmetic on it."
+      "Turns an unsigned 32-bit number (up to about four billion, more than a signed 32-bit integer holds) back into an integer and computes with it."
       (sweep intOfK rfl xs 4 fun a b _ => [a, b]),
     mk here% "unsigned-to-real" .exactCore
-      "`ureal` of a `u32` and of a `u64`: above `2^24` the conversion rounds."
+      "Converts large unsigned numbers to floats, which rounds; the GPU must round the way Lean does."
       (sweep urealK rfl xs 4 fun a b i => [a, b, a + i]),
     mk here% "buffer-of-int32" .plumbing
-      "Elements of a buffer of 32-bit integers at the ends of their range, added to and multiplied by the parameters."
+      "Reads an index array that holds the largest and the smallest 32-bit integers and does arithmetic on them."
       (sweep bufK rfl ((AnyBuf.ofInt32 ends32, x, ()) : Ins Float32 [.int, .real]) 8 fun a b i =>
         let e := (ends32.data.toArray.getD i 0).toInt; [a, b, e + a, e * b]),
     mk here% "buffer-with-checked-range" .plumbing
-      "A buffer of 32-bit integers whose elements were checked to lie in [0, 100] (`AnyBuf.ofInt32In?`): the analysis works with that range, so there are 32-bit launches that read it."
+      "An index array whose entries were checked once to lie between 0 and 100. NumLean then relies on that to run on 32-bit integers; this checks the shortcut."
       (match (AnyBuf.ofInt32In? (R := Float32) small32 0 100) with
         | some t => sweep bufK rfl ((t, x, ()) : Ins Float32 [.int, .real]) 8 fun a b i =>
             let e := (small32.data.toArray.getD i 0).toInt; [a, b, e + a, e * b]
         | none => pure (.error "the checker rejected integers that are in [0, 100]")),
     { mk here% "analysis-ends" .plumbing
-        "A loop of two rounds whose variable is multiplied by a selection that depends on it: the launch must return. The polynomial bound of the kernel is searched for before the launch, and the search must end."
+        "Before a launch NumLean analyses the kernel to choose between 32-bit and 64-bit integers. For this five-line kernel (a loop that multiplies a variable by something that depends on it) the analysis takes practically forever, so the kernel never runs. A timeout here is the defect."
         (hostVsDevice growingK () (x, (AnyBuf.ofInt32 ends32, ())) 16) with breaks := none },
     mk here% "buffer-of-int64" .plumbing
-      "The same with a buffer of 64-bit integers at the ends of theirs."
+      "Reads an index array that holds the largest and the smallest 64-bit integers and does arithmetic on them."
       (sweep bufK rfl ((AnyBuf.ofInt64 ends64, x, ()) : Ins Float32 [.int, .real]) 8 fun a b i =>
         let e := (ends64.data.toArray.getD i 0).toInt; [a, b, e + a, e * b]) ]
 

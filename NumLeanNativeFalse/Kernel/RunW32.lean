@@ -60,14 +60,12 @@ def copyBy (two : Bool) : IO Outcome := do
 def tests : List Test :=
   ([4, 8, 10, 11, 12, 13, 14].map fun lg =>
     mk here% s!"work-group-size/{2 ^ lg}" .exactCore Gaps.refusedLaunch
-      s!"The sum of 20000 ones by NumLeanKernel's `sumLanes {lg}` (work-groups of {2 ^ lg}), with its own proof of \
-         independence. A device has a largest work-group; a launch it refuses must not return a value."
+      s!"Sums 20000 ones using GPU work-groups of {2 ^ lg} threads. Every GPU has a largest group size and refuses a launch above it. Checks whether a refused launch stops the program or quietly returns zeros."
       (sumOnes lg)) ++
-  [ mk here% "one-output" .plumbing Gaps.printedWorkGroup "A copy by a work-group program with one output: the control of `two-outputs`."
+  [ mk here% "one-output" .plumbing Gaps.printedWorkGroup "Copies an array with a work-group program that has one output array: the control for the next test."
       (copyBy false) (assumes := some "the independence of the launch (four stores to four places; not proved here)"),
     mk here% "two-outputs" .plumbing Gaps.oneOutput
-      "The same copy by a program that declares a second output and never stores to it: the launch passes one \
-       output, the printed kernel takes two."
+      "The same copy by a program that declares a second output array and never uses it. NumLean hands the GPU one output while the generated code expects two, so every argument after it is shifted."
       (copyBy true) (assumes := some "the independence of the launch (four stores to four places; not proved here)") ]
 
 end NumLeanNativeFalse.RunW32

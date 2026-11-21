@@ -76,7 +76,7 @@ def tests (seed fuzz : Nat) : List Test :=
   (List.range ((fuzz + chunk - 1) / chunk)).map fun c =>
     { name := s!"runW32/random-programs/{seed + c * chunk}", loc := here%, target := target% KernelLang.runW32,
       breaks := some (theorem% KernelLang.WKernelOps.run_eq), layer := .plumbing, gap := Gaps.printedWorkGroup
-      doc := s!"{min chunk (fuzz - c * chunk)} random float-free work-group programs from seed {seed + c * chunk}, each at 12 parameter sets: printed for the numbers of the launch, so with bounds tests left out and branches decided where the range analysis allows."
+      doc := s!"Generates {min chunk (fuzz - c * chunk)} random work-group programs from seed {seed + c * chunk} and checks the GPU against plain Lean. For these programs NumLean removes array bounds checks from the generated code wherever its analysis says an index is always in range; a mistake there would read outside an array."
       assumes := some "the independence of the launch (every work item stores once, to out[4 * group + lid]; not proved here)"
       run := randomPrograms (seed + c * chunk) (min chunk (fuzz - c * chunk)) }
 

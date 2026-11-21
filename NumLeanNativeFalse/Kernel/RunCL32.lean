@@ -261,43 +261,39 @@ def binary (k : Kernel .real) (h : k.sig = { params := [], bufs := [.real, .real
 
 def tests (seed fuzz : Nat) : List Test :=
   let chunk := 50
-  [ mk here% "copy" .plumbing Gaps.printedKernel "A copy of a buffer: the control." (hostVsDevice copyK () (v32 (marks 1000), ()) 1000),
+  [ mk here% "copy" .plumbing Gaps.printedKernel "Copies an array on the GPU and checks that every entry arrives unchanged. The simplest possible kernel: the control for everything else." (hostVsDevice copyK () (v32 (marks 1000), ()) 1000),
     mk here% "integers" .plumbing Gaps.printedKernel
-      "Kernels of integer arithmetic at the edges of the machine integers, loops with mutated bounds, shared \
-       subexpressions around an assignment, small arrays at computed positions, empty buffers."
+      "Runs a batch of small GPU kernels that do integer arithmetic, loops and indexing into small vectors, and checks that the GPU gives the same answers as plain Lean. Looks for mistakes in how a kernel is translated to OpenCL C."
       integers,
     mk here% "many-arguments" .plumbing Gaps.refusedLaunch
-      "A copy with 62 unused `int` parameters: the launch has 66 arguments and NumLeanOpenCL takes 64. A refused \
-       launch must not return a value."
+      "Runs a kernel with 62 parameters. The OpenCL layer accepts at most 64 arguments and refuses this launch. The question is whether the program stops, or carries on with whatever was in memory."
       (hostVsDevice manyParams zeros62 (v32 (marks 16), ()) 16),
     mk here% "forged-int-buffer/contents" .plumbing Gaps.intBufferStorage
-      "`AnyBuf.ints` with the elements `fun _ => 1` and a storage of zeros (every proof it asks for is about the \
-       elements): `run` against `evalTensor`, both on device tensors."
+      "Builds an integer index array whose logical contents (what proofs see) differ from the bytes actually stored, using only its public constructor. Lean reads one, the GPU reads the other."
       (forgedRun 4 (forged (CL Float32))),
     mk here% "forged-int-buffer/size" .plumbing Gaps.intBufferStorage
-      "`AnyBuf.ints` with a storage of one element under a claimed size of 1000: the device reads outside its \
-       buffer."
+      "The same trick with a wrong length: the array claims 1000 entries and stores one, so the GPU reads past the end of its memory."
       (forgedRun 1000 (forgedSize (CL Float32))),
     mk here% "literals-beyond-float-range" .plumbing Gaps.printedKernel
-      "`min`/`max` with literals whose value at `Float32` is infinite or zero: the printed literal must be that value."
+      "Uses number literals too large or too small for a 32-bit float (1e39, 1e-60) inside a kernel, and checks that the GPU sees infinity or zero, as Lean does."
       (do
         let x := v32 (marks 16)
         return Outcome.all [("1e39", ← hostVsDevice hugeSci () (x, ()) 16), ("10^42", ← hostVsDevice hugeNat () (x, ()) 16),
           ("-1e39", ← hostVsDevice negHuge () (x, ()) 16), ("1e-60", ← hostVsDevice tiny () (x, ()) 16)]) ] ++
   ((List.range ((fuzz + chunk - 1) / chunk)).map fun c =>
     mk here% s!"random-kernels/{seed + c * chunk}" .plumbing Gaps.printedKernel
-      s!"{min chunk (fuzz - c * chunk)} random float-free kernels from seed {seed + c * chunk}, each at 12 parameter sets."
+      s!"Generates {min chunk (fuzz - c * chunk)} random kernels (integer arithmetic, branches, loops and array reads, no floating-point arithmetic) from seed {seed + c * chunk} and checks the GPU against plain Lean for each. A fuzzer for the translation of kernels to OpenCL C."
       (randomKernels (seed + c * chunk) (min chunk (fuzz - c * chunk)))) ++
-  [ mk here% "add" .exactCore Gaps.printedKernel "`x + y` in the printed kernel against the same operation of the device scalar, on 2048 floats of every kind." (binary addK rfl),
-    mk here% "sub" .exactCore Gaps.printedKernel "`x - y` in the printed kernel against the same operation of the device scalar, on 2048 floats of every kind." (binary subK rfl),
-    mk here% "mul" .exactCore Gaps.printedKernel "`x * y` in the printed kernel against the same operation of the device scalar, on 2048 floats of every kind." (binary mulK rfl),
-    mk here% "compare-min-max-abs-neg" .exactCore Gaps.printedKernel "`<`, `min`, `max`, `abs`, negation and `select`." (binary exactK rfl),
-    mk here% "no-contraction" .exactCore Gaps.printedKernel "`x * y + x` is a rounded product and a rounded sum, not a fused multiply-add." (binary mulAddK rfl),
-    mk here% "div" .claimed Gaps.printedKernel "`x / y` in the printed kernel against the same operation of the device scalar, on 2048 floats of every kind." (binary divK rfl),
-    mk here% "sqrt" .claimed Gaps.printedKernel "`sqrt x` in the printed kernel against the same operation of the device scalar, on 2048 floats of every kind." (binary sqrtK rfl),
-    mk here% "exp" .unspecified Gaps.printedKernel "`exp x` in the printed kernel against the same operation of the device scalar, on 2048 floats of every kind." (binary expK rfl),
-    mk here% "log" .unspecified Gaps.printedKernel "`log x` in the printed kernel against the same operation of the device scalar, on 2048 floats of every kind." (binary logK rfl),
-    mk here% "sin" .unspecified Gaps.printedKernel "`sin x` in the printed kernel against the same operation of the device scalar, on 2048 floats of every kind." (binary sinK rfl),
-    mk here% "cos" .unspecified Gaps.printedKernel "`cos x` in the printed kernel against the same operation of the device scalar, on 2048 floats of every kind." (binary cosK rfl) ]
+  [ mk here% "add" .exactCore Gaps.printedKernel "Computes x + y inside a compiled GPU kernel and, separately, one value at a time with the GPU's own scalar operation. Both must give identical bits: compiling an operation into a kernel must not change its result." (binary addK rfl),
+    mk here% "sub" .exactCore Gaps.printedKernel "Computes x - y inside a compiled GPU kernel and, separately, one value at a time with the GPU's own scalar operation. Both must give identical bits: compiling an operation into a kernel must not change its result." (binary subK rfl),
+    mk here% "mul" .exactCore Gaps.printedKernel "Computes x * y inside a compiled GPU kernel and, separately, one value at a time with the GPU's own scalar operation. Both must give identical bits: compiling an operation into a kernel must not change its result." (binary mulK rfl),
+    mk here% "compare-min-max-abs-neg" .exactCore Gaps.printedKernel "Comparisons, min, max, absolute value and negation inside a kernel, on awkward inputs (zeros, infinities, NaN, the tiniest numbers), against the GPU's scalar operations." (binary exactK rfl),
+    mk here% "no-contraction" .exactCore Gaps.printedKernel "Computes x * y + x in a kernel. A GPU compiler may fuse this into a single multiply-add instruction, which rounds differently; NumLean forbids that. Checks that the result is the unfused one." (binary mulAddK rfl),
+    mk here% "div" .claimed Gaps.printedKernel "Computes x / y inside a compiled GPU kernel and, separately, one value at a time with the GPU's own scalar operation. Both must give identical bits: compiling an operation into a kernel must not change its result." (binary divK rfl),
+    mk here% "sqrt" .claimed Gaps.printedKernel "Computes sqrt x inside a compiled GPU kernel and, separately, one value at a time with the GPU's own scalar operation. Both must give identical bits: compiling an operation into a kernel must not change its result." (binary sqrtK rfl),
+    mk here% "exp" .unspecified Gaps.printedKernel "Computes exp x inside a compiled GPU kernel and, separately, one value at a time with the GPU's own scalar operation. Both must give identical bits: compiling an operation into a kernel must not change its result." (binary expK rfl),
+    mk here% "log" .unspecified Gaps.printedKernel "Computes log x inside a compiled GPU kernel and, separately, one value at a time with the GPU's own scalar operation. Both must give identical bits: compiling an operation into a kernel must not change its result." (binary logK rfl),
+    mk here% "sin" .unspecified Gaps.printedKernel "Computes sin x inside a compiled GPU kernel and, separately, one value at a time with the GPU's own scalar operation. Both must give identical bits: compiling an operation into a kernel must not change its result." (binary sinK rfl),
+    mk here% "cos" .unspecified Gaps.printedKernel "Computes cos x inside a compiled GPU kernel and, separately, one value at a time with the GPU's own scalar operation. Both must give identical bits: compiling an operation into a kernel must not change its result." (binary cosK rfl) ]
 
 end NumLeanNativeFalse.RunCL32
