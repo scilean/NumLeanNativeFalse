@@ -321,7 +321,7 @@ footer code { color: var(--fg); }
         <div><b>L1 exact core</b><span><code>+ − ×</code>, comparisons, min, max, abs give the host's bits. A refutation is a bug, or a device that does not follow IEEE 754.</span></div>
         <div><b>L2 claimed</b><span><code>/</code> and sqrt give the host's bits. Expected to fail on a device without correctly rounded division.</span></div>
         <div><b>L3 lawful</b><span>Only NumLean's rounding laws, not the bits. No test yet.</span></div>
-        <div><b>L4 unspecified</b><span>exp, log, sin, cos give the host's bits. Expected to fail nearly everywhere; shown outlined.</span></div>
+        <div><b>L4 unspecified</b><span>exp, log, sin, cos and their kin give the host's bits. A refutation is as much a proof of False as any other, but expected nearly everywhere; shown outlined.</span></div>
       </div>
     </section>
     <section>
@@ -336,7 +336,9 @@ footer code { color: var(--fg); }
   <footer>
     Add your machine: run <code>lake exe numleanfalse</code> and open a pull request with the file it writes under
     <code>results/</code>. All NaNs count as one value. <span class="pill refuted">⊢ False</span> means the run-time code
-    disagreed with its specification there, so the theorem named for the test is false of what runs.
+    disagreed with its specification there: the theorem named for the test is false of what runs, and
+    <code>native_decide</code> proves <code>False</code> from it. An outlined <span class="pill refuted soft">⊢ False</span>
+    is the same thing in layer 4, where nobody expected agreement.
   </footer>
 </div>
 <div id="tip" hidden></div>
