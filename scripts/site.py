@@ -45,7 +45,7 @@ def module_link(module, line, revs):
 
 
 def load():
-    runs, tests, cells, seen = [], [], {}, {}
+    runs, tests, cells, seen, gaps = [], [], {}, {}, {}
     paths = sorted(glob.glob(os.path.join(ROOT, "results", "*.json")))
     loaded = []
     for path in paths:
@@ -61,6 +61,16 @@ def load():
         pk = build.get("packages", {})
         if not revs:
             revs = dict(pk)
+        for g in d.get("gaps", []):
+            if g["id"] not in gaps:
+                gaps[g["id"]] = {
+                    "id": g["id"], "claim": g.get("claim", ""), "kind": g.get("kind", ""), "doc": g.get("doc", ""),
+                    "decls": [{
+                        "name": x.get("name", ""), "trusted": x.get("trusted", ""),
+                        "url": module_link(x.get("module", ""), x.get("line", 0), revs),
+                        "body": x.get("runtime_body", ""),
+                        "body_url": module_link(x.get("runtime_body_module", ""), x.get("runtime_body_line", 0), revs),
+                    } for x in g.get("declarations", [])]}
         runs.append({
             "id": rid,
             "device": field(sel, "device") or rid,
@@ -94,7 +104,7 @@ def load():
                 sfile, _, sline = src.partition(":")
                 tests.append({
                     "name": name, "layer": t.get("layer", 0), "layer_name": t.get("layer_name", ""),
-                    "doc": t.get("doc", ""), "assumes": t.get("assumes", ""), "exploits": t.get("exploits", ""),
+                    "doc": t.get("doc", ""), "assumes": t.get("assumes", ""), "gap": t.get("gap", ""),
                     "target": t.get("target", ""), "kind": t.get("target_kind", ""), "breaks": t.get("breaks", ""),
                     "body": t.get("runtime_body", ""),
                     "src": src,
@@ -117,7 +127,7 @@ def load():
                 c[0] += 1
                 c[1] += 1 if x.get("tests", 0) else 0
             inventory = [{"lib": k[0], "kind": k[1], "n": v[0], "tested": v[1]} for k, v in sorted(counts.items())]
-    return {"runs": runs, "tests": tests, "cells": cells, "inventory": inventory,
+    return {"runs": runs, "tests": tests, "cells": cells, "inventory": inventory, "gaps": gaps,
             "results_url": f"{REPOS['NumLeanFalse'][0]}/blob/main/results/"}
 
 
@@ -241,6 +251,14 @@ tbody tr:last-child td { border-bottom: 0; }
 .detail .across div { display: flex; gap: 0.6rem; align-items: baseline; }
 .detail .across span.who { color: var(--dim); min-width: 0; overflow-wrap: anywhere; }
 
+#gaps td.claim { min-width: 16rem; max-width: 34rem; }
+#gaps td.claim button { font: inherit; font-weight: 600; background: none; border: 0; padding: 0; cursor: pointer; color: var(--fg); text-align: left; }
+#gaps td.claim small { display: block; color: var(--dim); font-weight: 400; }
+#gaps tr.on td { background: var(--sunk); }
+.kind { font-family: var(--mono); font-size: 0.74rem; color: var(--dim); white-space: nowrap; }
+.decls { display: flex; flex-direction: column; gap: 0.2rem; }
+.decls div { overflow-wrap: anywhere; }
+.decls small { color: var(--dim); }
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 2.2rem; }
 .two > * { min-width: 0; }
 .legend { display: flex; flex-direction: column; gap: 0.6rem; font-size: 0.86rem; }
@@ -277,12 +295,19 @@ footer code { color: var(--fg); }
   </section>
 
   <section>
+    <h2>Gaps: what is believed and not proved</h2>
+    <div class="scroll"><table id="gaps"></table></div>
+    <p class="note" style="margin-top:0.5rem">A gap is not one declaration: click one for the declarations involved, and to see only its tests.</p>
+  </section>
+
+  <section>
     <h2>Tests</h2>
     <div class="controls">
       <div class="chips" id="layerChips" role="group" aria-label="Layers"></div>
-      <label>group by <select id="groupBy"><option value="target">target</option><option value="exploits">what it goes after</option><option value="layer">layer</option></select></label>
+      <label>group by <select id="groupBy"><option value="gap">gap</option><option value="target">entry point</option><option value="layer">layer</option></select></label>
       <label class="check"><input type="checkbox" id="onlyFalse"> refuted somewhere</label>
       <label class="check"><input type="checkbox" id="onlyDiff"> runs disagree</label>
+      <button class="btn" type="button" id="gapClear" hidden>All gaps</button>
     </div>
     <div class="scroll"><table id="matrix"></table></div>
     <div class="detail" id="detail" hidden></div>
@@ -304,7 +329,7 @@ footer code { color: var(--fg); }
       <div class="scroll"><table id="inv"></table></div>
       <p class="note" style="margin-top:0.6rem">Found by attribute. Not everything trusted has one: a printer whose output a device runs,
         a string a backend prints, a constructor whose fields the run-time code believes, an attribute of a library that attaches code.
-        A test names such a target with <code>trusted%</code>.</p>
+        A gap lists such declarations with <code>trusted%</code>; a declaration counts as tested when a gap with a test names it.</p>
     </section>
   </div>
 
@@ -334,10 +359,10 @@ const day = (r) => (r.date || "").slice(0, 10);
 
 // ---- state
 const FACETS = [["platform", "Platform"], ["device", "Device"], ["lean", "Lean"], ["kernel", "NumLeanKernel"], ["libc", "C library"]];
-const state = { q: "", facet: {}, latest: false, cmp: null, layers: null, groupBy: "target", onlyFalse: false, onlyDiff: false,
+const state = { q: "", facet: {}, latest: false, cmp: null, layers: null, groupBy: "gap", gap: null, onlyFalse: false, onlyDiff: false,
   sort: "date", sel: null };
 try {
-  const s = JSON.parse(localStorage.getItem("nlf2") || "{}");
+  const s = JSON.parse(localStorage.getItem("nlf3") || "{}");
   for (const k of ["groupBy", "onlyFalse", "onlyDiff", "latest"]) if (k in s) state[k] = s[k];
   if (s.layers) state.layers = new Set(s.layers);
   if (s.cmp) state.cmp = new Set(s.cmp.filter(id => DATA.runs.some(r => r.id === id)));
@@ -348,7 +373,7 @@ if (!state.cmp || !state.cmp.size) {
   state.cmp = new Set(); const seen = new Set();
   for (const r of DATA.runs) if (!seen.has(machine(r)) && state.cmp.size < 6) { seen.add(machine(r)); state.cmp.add(r.id); }
 }
-const save = () => { try { localStorage.setItem("nlf2", JSON.stringify({ groupBy: state.groupBy, onlyFalse: state.onlyFalse,
+const save = () => { try { localStorage.setItem("nlf3", JSON.stringify({ groupBy: state.groupBy, onlyFalse: state.onlyFalse,
   onlyDiff: state.onlyDiff, latest: state.latest, layers: [...state.layers], cmp: [...state.cmp] })); } catch (e) {} };
 
 function shownRuns() {
@@ -383,14 +408,14 @@ for (const [k, label] of FACETS) {
   const s = el("select"); s.id = "facet-" + k; s.setAttribute("aria-label", label);
   s.append(new Option(label + ": all", ""));
   for (const v of values) s.append(new Option(v, v));
-  s.onchange = () => { state.facet[k] = s.value; drawRuns(); drawTests(); };
+  s.onchange = () => { state.facet[k] = s.value; drawRuns(); drawGaps(); drawTests(); };
   $("facets").append(s);
 }
-$("q").oninput = (e) => { state.q = e.target.value; drawRuns(); drawTests(); };
+$("q").oninput = (e) => { state.q = e.target.value; drawRuns(); drawGaps(); drawTests(); };
 $("latest").checked = state.latest;
-$("latest").onchange = (e) => { state.latest = e.target.checked; save(); drawRuns(); drawTests(); };
-$("cmpShown").onclick = () => { state.cmp = new Set(shownRuns().slice(0, 12).map(r => r.id)); save(); drawRuns(); drawTests(); };
-$("cmpNone").onclick = () => { state.cmp = new Set(); save(); drawRuns(); drawTests(); };
+$("latest").onchange = (e) => { state.latest = e.target.checked; save(); drawRuns(); drawGaps(); drawTests(); };
+$("cmpShown").onclick = () => { state.cmp = new Set(shownRuns().slice(0, 12).map(r => r.id)); save(); drawRuns(); drawGaps(); drawTests(); };
+$("cmpNone").onclick = () => { state.cmp = new Set(); save(); drawRuns(); drawGaps(); drawTests(); };
 
 // ---- the runs
 function drawRuns() {
@@ -412,7 +437,7 @@ function drawRuns() {
     const tr = el("tr", state.cmp.has(r.id) ? "on" : "");
     const box = el("input"); box.type = "checkbox"; box.id = "cmp-" + r.id; box.checked = state.cmp.has(r.id);
     box.setAttribute("aria-label", "Compare " + r.device);
-    box.onchange = () => { box.checked ? state.cmp.add(r.id) : state.cmp.delete(r.id); save(); drawRuns(); drawTests(); };
+    box.onchange = () => { box.checked ? state.cmp.add(r.id) : state.cmp.delete(r.id); save(); drawRuns(); drawGaps(); drawTests(); };
     const c0 = el("td"); c0.append(box);
     const dev = el("td", "dev", r.device); dev.append(el("small", null, [r.platform, r.version].filter(Boolean).join(" · ")));
     const tally = (layers) => {
@@ -449,7 +474,7 @@ $("onlyDiff").onchange = (e) => { state.onlyDiff = e.target.checked; save(); dra
 const tip = $("tip");
 function showTip(t, at) {
   tip.replaceChildren(el("b", null, t.name), document.createTextNode(t.doc));
-  tip.append(el("em", null, "Goes after: " + t.exploits + ". Click for the code."));
+  const g = DATA.gaps[t.gap]; tip.append(el("em", null, (g ? "Attacks: " + g.claim + ". " : "") + "Click for the code."));
   tip.hidden = false;
   const b = at.getBoundingClientRect(); const w = Math.min(416, window.innerWidth - 24);
   tip.style.left = Math.max(12, Math.min(b.left, window.innerWidth - w - 12)) + "px";
@@ -468,6 +493,47 @@ function distribution(t, rs) {
   return d;
 }
 
+function declList(g) {
+  const w = el("div", "decls"); w.append(el("div", "note", "Declarations of this gap:"));
+  for (const x of g.decls) { const line = el("div");
+    const a = el(x.url ? "a" : "span", "mono", x.name); if (x.url) { a.href = x.url; a.target = "_blank"; a.rel = "noopener"; } line.append(a);
+    line.append(el("small", null, "  " + (["implemented_by", "extern", "axiom"].includes(x.trusted) ? "@[" + x.trusted + "]" : x.trusted)));
+    if (x.body) { line.append(el("small", null, ", runs ")); const b = el(x.body_url ? "a" : "span", "mono", x.body); if (x.body_url) { b.href = x.body_url; b.target = "_blank"; b.rel = "noopener"; } line.append(b); }
+    w.append(line); }
+  return w;
+}
+
+function showGap(g) {
+  const d = $("detail"); d.replaceChildren(); d.hidden = false;
+  const head = el("div", "head"); head.append(el("span", "mono", g.id), el("span", "note", g.kind));
+  d.append(head, el("p", "doc", g.claim + "."), el("p", "doc note", g.doc), declList(g));
+}
+
+function drawGaps() {
+  const table = $("gaps"); table.replaceChildren(); const shown = shownRuns();
+  const head = el("tr"); for (const h of ["What is believed", "Kind", "Tests", "Refuted in the " + shown.length + " runs shown"]) head.append(el("th", null, h));
+  const thead = el("thead"); thead.append(head); const tbody = el("tbody");
+  for (const g of Object.values(DATA.gaps)) {
+    const ts = DATA.tests.filter(t => t.gap === g.id);
+    const tr = el("tr", state.gap === g.id ? "on" : ""); const c = el("td", "claim"); const b = el("button", null, g.claim); b.type = "button";
+    b.onclick = () => { state.gap = state.gap === g.id ? null : g.id; drawGaps(); drawTests(); if (state.gap) showGap(g); };
+    c.append(b, el("small", null, g.decls.length + " declarations")); 
+    // a run refutes the gap when one of its tests is refuted there; layers above 2 are counted apart
+    const hard = shown.filter(r => ts.some(t => t.layer <= 2 && outcome(t, r) === "refuted")).length;
+    const soft = shown.filter(r => ts.some(t => t.layer > 2 && outcome(t, r) === "refuted")).length;
+    const stuck = shown.filter(r => ts.some(t => ["timeout", "crashed"].includes(outcome(t, r)))).length;
+    const v = el("td"); const w = el("span", "tally");
+    if (hard) w.append(pill("refuted", 0, hard + "/" + shown.length));
+    if (soft) w.append(pill("refuted", 4, soft + "/" + shown.length));
+    if (stuck) w.append(pill("timeout", 0, stuck + "/" + shown.length));
+    if (!hard && !soft && !stuck) w.append(pill(shown.length ? "holds" : "", 0));
+    v.append(w);
+    const n = el("td", "m", ts.length); n.style.fontFamily = "var(--mono)";
+    tr.append(c, el("td", "kind", g.kind), n, v); tbody.append(tr);
+  }
+  table.append(thead, tbody);
+}
+
 function showDetail(t, r) {
   const d = $("detail"); d.replaceChildren(); d.hidden = false;
   const head = el("div", "head"); head.append(el("span", "mono", t.name), el("span", "note", "layer " + t.layer + ", " + t.layer_name));
@@ -476,13 +542,15 @@ function showDetail(t, r) {
   const row = (k, text, url, mono) => { if (!text) return; const dd = el("dd");
     if (url) { const a = el("a", null, text); a.href = url; a.target = "_blank"; a.rel = "noopener"; dd.append(a); } else dd.append(el("span", mono ? "mono" : null, text));
     dl.append(el("dt", null, k), dd); };
-  row("goes after", t.exploits);
+  const g = DATA.gaps[t.gap];
+  if (g) row("attacks", g.claim + " (" + g.kind + ")");
   row("the test", t.src, t.src_url, true);
-  row("target (" + (t.kind || "trusted") + ")", t.target, t.target_url, true);
+  row("goes in through", t.target, t.target_url, true);
   row("what runs instead", t.body, t.body_url, true);
   row("a difference refutes", t.breaks, null, true);
   row("assumes, without a proof", t.assumes);
   d.append(dl);
+  if (g) d.append(declList(g));
   if (r) {
     const h = el("div", "head"); h.append(pill(outcome(t, r), t.layer), el("span", "note", "on " + r.device + (day(r) ? ", " + day(r) : "")));
     const a = el("a", "note", "whole result file"); a.href = DATA.results_url + r.id + ".json"; a.target = "_blank"; a.rel = "noopener"; h.append(a);
@@ -501,24 +569,25 @@ function drawTests() {
   const hr = el("tr"); hr.append(el("th", "name", "test"), el("th", null, "the " + shown.length + " runs shown"));
   for (const r of cmp) { const th = el("th", null, r.device); th.append(el("small", null, [r.driver, r.lean && "Lean " + r.lean, day(r)].filter(Boolean).join(" · "))); hr.append(th); }
   const thead = el("thead"); thead.append(hr); table.append(thead);
-  const key = (t) => state.groupBy === "target" ? t.target + "|" + t.breaks : state.groupBy === "exploits" ? t.exploits : "L" + t.layer;
-  let tests = DATA.tests.filter(t => state.layers.has(t.layer));
+  const key = (t) => state.groupBy === "target" ? t.target + "|" + t.breaks : state.groupBy === "gap" ? t.gap : "L" + t.layer;
+  let tests = DATA.tests.filter(t => state.layers.has(t.layer) && (!state.gap || t.gap === state.gap));
+  $("gapClear").hidden = !state.gap;
   if (state.onlyFalse) tests = tests.filter(t => shown.concat(cmp).some(r => outcome(t, r) === "refuted"));
   if (state.onlyDiff) tests = tests.filter(t => new Set((cmp.length > 1 ? cmp : shown).map(r => outcome(t, r))).size > 1);
-  if (state.groupBy !== "target") { const first = {}; tests.forEach((t, i) => { if (!(key(t) in first)) first[key(t)] = i; });
+  { const first = {}; tests.forEach((t, i) => { if (!(key(t) in first)) first[key(t)] = i; });
     tests = [...tests].sort((a, b) => first[key(a)] - first[key(b)]); }
   const tbody = el("tbody"); let group = null;
   for (const t of tests) {
     if (key(t) !== group) {
       group = key(t); const tr = el("tr", "group"); const td = el("td"); td.colSpan = cmp.length + 2;
-      if (state.groupBy === "target") { td.append("target ", el("b", null, t.target)); if (t.breaks) td.append(" · a difference refutes ", el("b", null, t.breaks)); }
-      else if (state.groupBy === "exploits") td.append("goes after: ", el("b", null, t.exploits));
+      if (state.groupBy === "target") { td.append("through ", el("b", null, t.target)); if (t.breaks) td.append(" · a difference refutes ", el("b", null, t.breaks)); }
+      else if (state.groupBy === "gap") { const g = DATA.gaps[t.gap]; td.append(el("b", null, g ? g.claim : t.gap)); if (g) td.append(" · " + g.kind); }
       else td.append(el("b", null, "L" + t.layer + " " + t.layer_name));
       tr.append(td); tbody.append(tr);
     }
     const tr = el("tr", state.sel === t.name ? "sel" : "");
     const name = el("td", "name"); const nb = el("button"); nb.type = "button";
-    nb.append(el("span", "lay", "L" + t.layer), state.groupBy === "target" ? t.name.split("/").slice(1).join("/") : t.name);
+    nb.append(el("span", "lay", "L" + t.layer), t.name);
     nb.onclick = () => { state.sel = t.name; hideTip(); drawTests(); showDetail(t, null); };
     nb.onmouseenter = nb.onfocus = () => showTip(t, nb); nb.onmouseleave = nb.onblur = hideTip;
     name.append(nb); tr.append(name);
@@ -547,7 +616,8 @@ function drawTests() {
   table.append(thead, tbody);
 })();
 
-drawRuns(); drawTests();
+$("gapClear").onclick = () => { state.gap = null; drawGaps(); drawTests(); };
+drawRuns(); drawGaps(); drawTests();
 window.addEventListener("scroll", hideTip, true);
 </script>
 """

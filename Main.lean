@@ -106,14 +106,14 @@ def main (args : List String) : IO UInt32 := do
     let all := NumLeanFalse.all c.seed c.fuzz
     let j := Json.arr (NumLeanFalse.inventory.map fun (n, kind, mod) => Json.mkObj [
       ("name", toString n), ("kind", kind), ("module", toString mod),
-      ("tests", (all.filter fun (t : Test) => t.target.name == n).length)])
+      ("tests", (all.filter fun (t : Test) => t.gap.decls.any (·.name == n) || t.target.name == n).length)])
     IO.FS.writeFile "inventory.json" (j.pretty ++ "\n")
-    let covered := (NumLeanFalse.inventory.filter fun (n, _, _) => all.any fun (t : Test) => t.target.name == n).size
+    let covered := (NumLeanFalse.inventory.filter fun (n, _, _) => all.any fun (t : Test) => t.gap.decls.any (·.name == n) || t.target.name == n).size
     IO.println s!"{NumLeanFalse.inventory.size} trusted declarations, {covered} with a test: inventory.json"
     return 0
   if c.list then
     for t in tests do
-      IO.println s!"{pad t.name 44} L{t.layer.num}  {pad t.loc 40} target {t.target.name}  breaks {t.breaks.map toString |>.getD "-"}  [{t.exploits}]"
+      IO.println s!"{pad t.name 44} L{t.layer.num}  {pad t.loc 40} target {t.target.name}  breaks {t.breaks.map toString |>.getD "-"}  [{t.gap.id}]"
     return 0
   let envJ ← Report.environment
   let info ← try NumLean.OpenCL.deviceInfo catch e => pure s!"no OpenCL device: {e}"
@@ -144,14 +144,20 @@ def main (args : List String) : IO UInt32 := do
     | none => s!"results/{Report.slug (Report.deviceLine info)}.json"
   unless file == "-" do
     let j := Json.mkObj [
-      ("format", 2),
+      ("format", 3),
       ("arguments", Json.mkObj [("seed", c.seed), ("fuzz", c.fuzz), ("timeout", c.timeout), ("only", c.only.getD "")]),
       ("environment", envJ),
+      ("gaps", Json.arr ((tests.map (·.gap)).foldl (fun (acc : List Gap) g => if acc.any (·.id == g.id) then acc else acc ++ [g]) [] |>.toArray.map fun g =>
+        Json.mkObj [("id", g.id), ("claim", g.claim), ("kind", g.kind), ("doc", g.doc),
+          ("declarations", Json.arr (g.decls.toArray.map fun d => Json.mkObj [
+            ("name", toString d.name), ("trusted", d.kind), ("module", toString d.module), ("line", d.line),
+            ("runtime_body", d.impl.map toString |>.getD ""), ("runtime_body_module", toString d.implModule),
+            ("runtime_body_line", d.implLine)]))])),
       ("tests", Json.arr (results.map fun (t, o) => Json.mkObj [
         ("name", t.name), ("source", t.loc), ("target", toString t.target.name), ("target_kind", t.target.kind),
         ("target_module", toString t.target.module), ("target_line", t.target.line),
         ("runtime_body", t.target.impl.map toString |>.getD ""), ("runtime_body_module", toString t.target.implModule),
-        ("runtime_body_line", t.target.implLine), ("exploits", t.exploits),
+        ("runtime_body_line", t.target.implLine), ("gap", t.gap.id),
         ("breaks", t.breaks.map toString |>.getD ""),
         ("layer", t.layer.num), ("layer_name", t.layer.name), ("doc", t.doc),
         ("assumes", t.assumes.getD ""), ("outcome", o.tag.toLower), ("detail", o.detail)]))]

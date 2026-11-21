@@ -12,8 +12,10 @@ compares what it returns with its logical body. A difference **refutes** a theor
 
 A test names
 
-* its **target**: the declaration whose run-time body it runs (`target% f` checks, when this library is compiled,
-  that `f` exists and carries `@[implemented_by]` or `@[extern]`);
+* the **gap** it attacks (`Gap`): something believed and not proved, with the declarations involved. Not every
+  gap is an attribute on one declaration;
+* its **target**: the declaration it goes in through (`target% f` checks, when this library is compiled, that `f`
+  exists and carries `@[implemented_by]` or `@[extern]`);
 * the theorem it **breaks** when it finds a difference (`theorem% t` checks that `t` is a theorem);
 * its **layer**: how much of the device the claim under test needs (`Layer`).
 -/
@@ -94,19 +96,38 @@ structure Target where
   implLine : Nat
   deriving Repr, Inhabited
 
+/-- **A gap**: one thing that is believed and not proved, which tests attack. A gap is not one declaration. That
+the printed kernel computes the semantics involves a printer (safe Lean whose output a device runs), the launch
+that runs it and the theorem that says the two agree; that a refused launch has no value involves an `@[extern]`
+function and every launch built on it. The declarations are listed so that a report can link to them, each with
+how it is trusted (`target%`, `trusted%`). -/
+structure Gap where
+  /-- A short name, unique: the key of the gap in a report. -/
+  id : String
+  /-- What is believed, as a statement. -/
+  claim : String
+  /-- The kind of gap: `attached code`, `printed code`, `believed data`, `error handling`, `model of the device`,
+  `analysis`. -/
+  kind : String
+  /-- Why it is only believed, in a sentence or two. -/
+  doc : String
+  /-- The declarations involved. -/
+  decls : List Target
+  deriving Inhabited
+
 /-- One test. -/
 structure Test where
   /-- `group/name`, unique. -/
   name : String
   /-- Where the test is written: `path/of/Module.lean:line` in this repository (`here%`). -/
   loc : String
-  /-- The declaration whose run-time body the test runs. -/
+  /-- The declaration the test goes in through: the one it calls. -/
   target : Target
   /-- The theorem that a difference refutes; `none` for a test of something else (that an analysis ends). -/
   breaks : Option Name
   layer : Layer
-  /-- A few words: the weakness the test goes after. Tests of one weakness say it with the same words. -/
-  exploits : String
+  /-- The gap the test attacks. -/
+  gap : Gap
   /-- One sentence: what is run and what it is compared with. -/
   doc : String
   /-- A hypothesis of the launch that the test assumes without a proof (a refutation is then not yet a proof of

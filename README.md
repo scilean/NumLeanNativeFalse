@@ -19,6 +19,7 @@ lake exe numleanfalse --list          the tests, with target, theorem and layer
 lake exe numleanfalse --only div      the tests whose name contains "div"
 lake exe numleanfalse --fuzz 2000 --seed 5000     more random kernels, from another seed
 lake exe numleanfalse --timeout 300   seconds per test (default 120)
+lake exe numleanfalse --inventory     inventory.json: what Lean's attributes show as trusted, and what has a test
 ```
 
 The device is NumLeanOpenCL's: the first GPU, or the one named by `NUMLEAN_OPENCL_DEVICE` (a part of a line of
@@ -44,31 +45,30 @@ as a table to search, filter and tick, the tests against the ticked runs side by
 as a share, each test with its description on hover and links to its code, its target and the run-time body. The workflow `.github/workflows/site.yml` rebuilds and publishes it with GitHub
 Pages on every push to `main` that changes a result (set the repository's Pages source to "GitHub Actions").
 
-## How the tests are grouped
+## Gaps, tests and entry points
 
-One module per **target** under `NumLeanFalse/`: the declaration whose run-time body is run. A test says
+A **gap** is something believed and not proved (`NumLeanFalse/Gaps.lean`). It is not one declaration: "the printed
+kernel computes the semantics" involves a printer, the launch that runs its output and the theorem that says the
+two agree. A gap has a claim, a kind (`attached code`, `printed code`, `believed data`, `error handling`, `model
+of the device`, `analysis`), and the declarations involved, each with how it is trusted:
 
-* the **theorem** that a difference refutes (`theorem% t` fails to compile unless `t` is a theorem);
-* **what it goes after**, in a few words; tests of one weakness use the same words, so the overview can group
-  by it;
-* where it is written (`here%`), so the overview links to its code, to the target and to the run-time body.
+* `target% f`: `f` has `@[implemented_by]` or `@[extern]` or is an axiom (checked when the library is compiled);
+* `trusted% f "how"`: `f` is trusted in a way Lean's attributes do not show. A printer whose output a device runs
+  is ordinary safe Lean; so is a string that a backend prints (`FnSpec.prim`), a constructor whose fields a
+  run-time body believes (`AnyBuf.ints`), and an attribute of a library that attaches code (`kernel_extern`).
 
-`target% f` fails to compile unless `f` has `@[implemented_by]` or `@[extern]` or is an axiom.
+A **test** attacks one gap. It also says the declaration it goes in through, the **theorem** a difference refutes
+(`theorem% t`), its layer, and where it is written (`here%`), so the overview links to all of them. The modules
+under `NumLeanFalse/Kernel/` are by entry point:
 
-**Not everything trusted has such an attribute.** A printer whose output a device runs is ordinary safe Lean; so
-is a string that a backend prints (`FnSpec.prim`), a constructor whose fields a run-time body believes
-(`AnyBuf.ints`), and an attribute of a library that attaches code (NumLeanKernel's `kernel_extern`). A test names
-such a target with `trusted% f "how it is trusted"`, which checks only that `f` exists.
-
-`lake exe numleanfalse --inventory` writes `inventory.json`: every declaration of the libraries that Lean's
-attributes show as trusted, and how many tests target it. It is the list the tests are measured against, and it is
-a lower bound, for the reason above.
-
-| Module | Target | Run-time body | Theorem a difference refutes |
+| Module | Entry point | Run-time body | Theorem a difference refutes |
 |---|---|---|---|
 | `Kernel/RunCL32.lean` | `KernelLang.runCL32` | the printed OpenCL kernel, one launch | `KernelLang.KernelOps.run_eq` |
 | `Kernel/RunS32.lean` | `KernelLang.runS32` | the printed store kernel, in the buffer of `init` | `KernelLang.StoreKernelOps.run_eq` |
 | `Kernel/RunW32.lean` | `KernelLang.runW32` | the printed work-group program | `KernelLang.WKernelOps.run_eq` |
+
+`inventory.json` lists every declaration of the libraries with `@[implemented_by]` or `@[extern]` (and every axiom)
+and whether a gap with a test names it. It is a lower bound on what is trusted, for the reason above.
 
 ## Layers: what a refutation means
 
@@ -127,10 +127,11 @@ On an NVIDIA RTX 5070 Ti and on PoCL (see `results/`):
 
 ## Add a test
 
-Put it in the module of its target (or add a module for a new target and list it in `NumLeanFalse.lean`):
+Put it in the module of its entry point (or add a module and list it in `NumLeanFalse.lean`), and name the gap it
+attacks; a new gap goes into `NumLeanFalse/Gaps.lean` with every declaration it involves:
 
 ```lean
-mk here% "name" .plumbing "what it goes after" "One sentence: what runs, and against what." do
+mk here% "name" .plumbing Gaps.printedKernel "One sentence: what runs, and against what." do
   …                      -- an `IO Outcome`: `hostVsDevice k params ins n`, or `compare32 model device`
 ```
 

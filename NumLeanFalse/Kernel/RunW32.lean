@@ -14,9 +14,9 @@ namespace NumLeanFalse.RunW32
 
 open KernelLang NumLean
 
-def mk (loc name : String) (layer : Layer) (exploits doc : String) (run : IO Outcome) (assumes : Option String := none) : Test :=
+def mk (loc name : String) (layer : Layer) (gap : Gap) (doc : String) (run : IO Outcome) (assumes : Option String := none) : Test :=
   { name := s!"runW32/{name}", target := target% KernelLang.runW32,
-    breaks := some (theorem% KernelLang.WKernelOps.run_eq), layer, exploits, doc, assumes, run, loc }
+    breaks := some (theorem% KernelLang.WKernelOps.run_eq), layer, gap, doc, assumes, run, loc }
 
 /-- The partial sums of `x` over `G` groups of `2 ^ lg` lanes: NumLeanKernel's `sumPartials` at any `lg`, with its
 proof of independence (`Reduce.Lemmas.sum_independent`, for every `lg`). -/
@@ -59,13 +59,13 @@ def copyBy (two : Bool) : IO Outcome := do
 
 def tests : List Test :=
   ([4, 8, 10, 11, 12, 13, 14].map fun lg =>
-    mk here% s!"work-group-size/{2 ^ lg}" .exactCore "a refused launch returns its buffers and the program goes on"
+    mk here% s!"work-group-size/{2 ^ lg}" .exactCore Gaps.refusedLaunch
       s!"The sum of 20000 ones by NumLeanKernel's `sumLanes {lg}` (work-groups of {2 ^ lg}), with its own proof of \
          independence. A device has a largest work-group; a launch it refuses must not return a value."
       (sumOnes lg)) ++
-  [ mk here% "one-output" .plumbing "nothing known: a probe of the printer and the launch" "A copy by a work-group program with one output: the control of `two-outputs`."
+  [ mk here% "one-output" .plumbing Gaps.printedWorkGroup "A copy by a work-group program with one output: the control of `two-outputs`."
       (copyBy false) (assumes := some "the independence of the launch (four stores to four places; not proved here)"),
-    mk here% "two-outputs" .plumbing "the launch passes one output, the printed kernel takes one per declared output"
+    mk here% "two-outputs" .plumbing Gaps.oneOutput
       "The same copy by a program that declares a second output and never stores to it: the launch passes one \
        output, the printed kernel takes two."
       (copyBy true) (assumes := some "the independence of the launch (four stores to four places; not proved here)") ]
