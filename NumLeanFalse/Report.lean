@@ -45,7 +45,7 @@ def environment : IO Json := do
   let env (n : String) : IO Json := return Json.str ((← IO.getEnv n).getD "")
   let devices ← try NumLean.OpenCL.deviceNames catch _ => pure #[]
   let info ← try NumLean.OpenCL.deviceInfo catch e => pure s!"no OpenCL device: {e}"
-  let dirty ← firstLine "git" #["status", "--porcelain"]
+  let dirty ← firstLine "git" #["status", "--porcelain", "--", ".", ":!results"]
   return Json.mkObj [
     ("device", Json.mkObj [
       ("selected", Json.arr ((info.splitOn "\n").toArray.map Json.str)),
