@@ -92,4 +92,25 @@ def deviceScalar : Gap where
   decls := [trusted% NumLean.CLFloat32 "logically the host scalar",
     target% NumLean.CLFloat32.add, target% NumLean.CLFloat32.sub, target% NumLean.CLFloat32.mul, target% NumLean.CLFloat32.div, target% NumLean.CLFloat32.neg, target% NumLean.CLFloat32.abs, target% NumLean.CLFloat32.sqrt, target% NumLean.CLFloat32.exp, target% NumLean.CLFloat32.log, target% NumLean.CLFloat32.sin, target% NumLean.CLFloat32.cos, target% NumLean.CLFloat32.tan, target% NumLean.CLFloat32.sinh, target% NumLean.CLFloat32.cosh, target% NumLean.CLFloat32.tanh, target% NumLean.CLFloat32.asin, target% NumLean.CLFloat32.acos, target% NumLean.CLFloat32.atan]
 
+/-- The integers of the semantics have no bound; the device has 32 or 64 bits. -/
+def machineIntegers : Gap where
+  id := "machine-integers"
+  claim := "The machine integers chosen for a launch compute the unbounded integers of the semantics"
+  kind := "analysis"
+  doc := "`int` is the mathematical integers. A launch picks 32-bit or 64-bit machine integers when an analysis \
+    bounds every integer of the kernel (a polynomial in the numbers of the launch, else intervals), and runs the \
+    semantics itself otherwise. That the analyses are sound for a machine model (Kernel.evalAtW) is proved. \
+    Not proved: that the printed C is that model (the casts through the unsigned type, k_idiv, the conversions \
+    to and from reals and unsigned integers, the literals), that a launch gives the analysis its true numbers, \
+    the offsets and sizes the printed kernel computes outside the model, and the range rules of the primitives."
+  decls := [trusted% KernelLang.Kernel.launchWidth "decides the integer width of a launch",
+    target% KernelLang.Kernel.polyWidth,
+    trusted% KernelLang.Kernel.intWidth "bounds, outside the proved model, the offsets and sizes the printed kernel computes",
+    trusted% KernelLang.Kernel.evalAtW "the machine model the printed kernel is believed to be",
+    trusted% KernelLang.Kernel.toOpenCL "prints the integer operations",
+    trusted% KernelLang.Lib.u32 "a conversion printed as a C cast", trusted% KernelLang.Lib.u64 "a conversion printed as a C cast",
+    trusted% KernelLang.Lib.int "a conversion printed as a C cast, with a range rule",
+    trusted% KernelLang.Lib.ureal "a conversion printed as a C cast",
+    target% KernelLang.runCL32]
+
 end NumLeanNativeFalse.Gaps

@@ -35,17 +35,17 @@ def gStore (s : UInt64) : StoreKernel :=
   let c : Int := 1 + ch s 0 3
   let count : Body FS [] .int := match ch s 1 3 with
     | 0 => .ret (.litInt c)
-    | 1 => .ret (.ibin .min (.ibin .max (gInt [] 2 (sub s 1)) (.litInt 0)) (.litInt c))
-    | _ => .letMut (gAssignInt [] 2 true (sub s 2)) (.ret (.ibin .min (.ibin .max (.var .here) (.litInt 0)) (.litInt c)))
+    | 1 => .ret (.ibin .min (.ibin .max (gInt FSVars [] 2 (sub s 1)) (.litInt 0)) (.litInt c))
+    | _ => .letMut (gAssignInt FSVars [] 2 true (sub s 2)) (.ret (.ibin .min (.ibin .max (.var .here) (.litInt 0)) (.litInt c)))
   let base {Γ : List Ty} : Expr FS Γ .int := .ibin .add (.ibin .mul .gid (.litInt c)) (.param .here)
   let pos {Γ : List Ty} (off : Expr FS Γ .int) : Expr FS Γ .int :=
     if ch s 2 4 == 0 then .ibin .sub off base else .ibin .add base off
   let dest : Body FS [] .int := match ch s 3 5 with
     | 0 => .ret (pos (.litInt (oneOf s 4 0 [0, 3, -2, 20, 100])))
     | 1 => .ret (pos (.ibin .mul (.len (.here : Var FS.bufs .real)) (.litInt (oneOf s 4 0 [0, 1, 2, -1]))))
-    | 2 => .ret (pos (gInt [] 1 (sub s 5)))
-    | 3 => .letMut (gInt [] 2 (sub s 5)) (.ret (pos (clamp (sub s 6) (.var .here))))
-    | _ => .letMut (gAssignInt [] 2 true (sub s 5)) (.seq (gSeq [.int] 1 0 (sub s 6)) (.ret (pos (clamp (sub s 7) (.var .here)))))
+    | 2 => .ret (pos (gInt FSVars [] 1 (sub s 5)))
+    | 3 => .letMut (gInt FSVars [] 2 (sub s 5)) (.ret (pos (clamp FSVars (sub s 6) (.var .here))))
+    | _ => .letMut (gAssignInt FSVars [] 2 true (sub s 5)) (.seq (gSeq FSVars [.int] 1 0 (sub s 6)) (.ret (pos (clamp FSVars (sub s 7) (.var .here)))))
   { sig := SS, count := count, dest := dest, val := (gKernel (sub s 8)).body }
 
 /-- Random store kernels: at most 3 slots, the destination `gid * c + slot` plus a random offset (or mirrored), a
