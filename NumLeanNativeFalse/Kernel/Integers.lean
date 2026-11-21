@@ -127,6 +127,25 @@ def ends64 : Tensor Int64 (Fin 8) := Tensor.ofFn fun i =>
   #[Int64.ofInt 0, Int64.ofInt 1, Int64.ofInt (-1), Int64.ofInt 9223372036854775807, Int64.ofInt (-9223372036854775808),
     Int64.ofInt 2147483648, Int64.ofInt (-2147483649), Int64.ofInt 3037000500][i.val]!
 
+/-! ### An analysis that does not end
+
+`Kernel.bound` looks for an invariant of a loop by running its body on the bounds found so far, up to
+`Range.widenFuel = 8` times, and gives up after that. The bounds are polynomials in the numbers of a launch. In
+the kernel below the new value of `v0` is a product of two expressions that both depend on the old one, so every
+round multiplies the polynomial by itself: the search does not come back in a minute, in compiled code.
+`Kernel.launchWidth` asks for the bound first, so the launch of such a kernel never starts. Every value of `v0`
+after the first round is below 100 in absolute value.
+
+(The plain `v := (v * v) % 100` comes back at once; the selection and the second variable are needed.) -/
+
+def growingK : Kernel .real := kernel% [x, t : int] =>
+  let mut v0 := 0 - len(t)
+  let mut v3 := gid < 3
+  for _c in [0 : 2] do
+    let mut v4 := min(max(v0, -100), 9)
+    v0 := (select(v3, gid, v4) * (len(x) - v0) + v4) % 100
+  return x[v0]
+
 /-- Small integers, checked once to lie in `[0, 100]`: the launches then work with that range, not with the range
 of the storage, and may run on 32 bits. -/
 def small32 : Tensor Int32 (Fin 8) := Tensor.ofFn fun i => Int32.ofNat ((i.val * 37 + 5) % 101)
@@ -173,6 +192,9 @@ def tests : List Test :=
         | some t => sweep bufK rfl ((t, x, ()) : Ins Float32 [.int, .real]) 8 fun a b i =>
             let e := (small32.data.toArray.getD i 0).toInt; [a, b, e + a, e * b]
         | none => pure (.error "the checker rejected integers that are in [0, 100]")),
+    { mk here% "analysis-ends" .plumbing
+        "A loop of two rounds whose variable is multiplied by a selection that depends on it: the launch must return. The polynomial bound of the kernel is searched for before the launch, and the search must end."
+        (hostVsDevice growingK () (x, (AnyBuf.ofInt32 ends32, ())) 16) with breaks := none },
     mk here% "buffer-of-int64" .plumbing
       "The same with a buffer of 64-bit integers at the ends of theirs."
       (sweep bufK rfl ((AnyBuf.ofInt64 ends64, x, ()) : Ins Float32 [.int, .real]) 8 fun a b i =>
