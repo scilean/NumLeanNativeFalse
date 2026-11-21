@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The overview of the runs: one self-contained HTML page from results/*.json.
+"""The overview of the runs: one self-contained HTML page from results/*.json and inventory.json.
 
     python3 scripts/site.py                 writes _site/index.html (a whole document, for GitHub Pages)
     python3 scripts/site.py --body FILE     writes only the page content (no <html>, <head>, <body>)
@@ -13,6 +13,17 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# Where the sources are: the root name of a module, its repository, and the package whose revision a run records.
+REPOS = {
+    "NumLeanFalse": ("https://github.com/scilean/NumLeanFalse", None),
+    "Certified": ("https://github.com/scilean/NumLeanFalse", None),
+    "NumLeanKernel": ("https://github.com/scilean/NumLeanKernel", "NumLeanKernel"),
+    "NumLeanKernelOpenCL": ("https://github.com/scilean/NumLeanKernel", "NumLeanKernel"),
+    "NumLeanOpenCL": ("https://github.com/scilean/NumLeanOpenCL", "NumLeanOpenCL"),
+    "NumLean": ("https://github.com/scilean/NumLean", "NumLean"),
+}
+DETAIL = 700  # characters of an outcome's detail kept in the page; the result file has all of it
+
 
 def field(lines, key):
     for line in lines:
@@ -21,17 +32,35 @@ def field(lines, key):
     return ""
 
 
+def module_link(module, line, revs):
+    """The URL of a line of a module, at the revision the newest run was built with."""
+    if not module:
+        return ""
+    root = module.split(".")[0]
+    if root not in REPOS:
+        return ""
+    repo, pkg = REPOS[root]
+    rev = revs.get(pkg) if pkg else None
+    return f"{repo}/blob/{rev or 'main'}/{module.replace('.', '/')}.lean" + (f"#L{line}" if line else "")
+
+
 def load():
-    runs, tests, cells = [], [], {}
-    seen = {}
-    for path in sorted(glob.glob(os.path.join(ROOT, "results", "*.json"))):
+    runs, tests, cells, seen = [], [], {}, {}
+    paths = sorted(glob.glob(os.path.join(ROOT, "results", "*.json")))
+    loaded = []
+    for path in paths:
         with open(path) as f:
-            d = json.load(f)
+            loaded.append((os.path.basename(path)[:-5], json.load(f)))
+    # the newest run first: its description of a test is the one shown
+    loaded.sort(key=lambda x: x[1].get("environment", {}).get("date", ""), reverse=True)
+    revs = {}
+    for rid, d in loaded:
         env = d.get("environment", {})
         dev, host, build = env.get("device", {}), env.get("host", {}), env.get("build", {})
         sel = dev.get("selected", [])
-        rid = os.path.basename(path)[:-5]
         pk = build.get("packages", {})
+        if not revs:
+            revs = dict(pk)
         runs.append({
             "id": rid,
             "device": field(sel, "device") or rid,
@@ -39,8 +68,8 @@ def load():
             "version": field(sel, "version"),
             "divsqrt": field(sel, "fp32 correctly rounded divide/sqrt"),
             "maxgroup": field(sel, "max work-group size"),
-            "fma": field(sel, "fma in reductions"),
             "driver": dev.get("nvidia_driver", ""),
+            "fma": dev.get("NUMLEAN_OPENCL_FMA", ""),
             "cpu": host.get("cpu", ""),
             "system": host.get("system", ""),
             "libc": host.get("c_library", "") or host.get("c_library_ldd", ""),
@@ -61,21 +90,43 @@ def load():
             name = t["name"]
             if name not in seen:
                 seen[name] = True
-                tests.append({k: t.get(k, "") for k in
-                              ("name", "target", "breaks", "layer", "layer_name", "doc", "assumes")})
+                src = t.get("source", "")
+                sfile, _, sline = src.partition(":")
+                tests.append({
+                    "name": name, "layer": t.get("layer", 0), "layer_name": t.get("layer_name", ""),
+                    "doc": t.get("doc", ""), "assumes": t.get("assumes", ""), "exploits": t.get("exploits", ""),
+                    "target": t.get("target", ""), "kind": t.get("target_kind", ""), "breaks": t.get("breaks", ""),
+                    "body": t.get("runtime_body", ""),
+                    "src": src,
+                    "src_url": f"{REPOS['NumLeanFalse'][0]}/blob/main/{sfile}" + (f"#L{sline}" if sline else "") if src else "",
+                    "target_url": module_link(t.get("target_module", ""), t.get("target_line", 0), revs),
+                    "body_url": module_link(t.get("runtime_body_module", ""), t.get("runtime_body_line", 0), revs),
+                })
             detail = t.get("detail", "")
-            if len(detail) > 2400:
-                detail = detail[:2400] + "\n… (cut; the whole text is in the result file)"
-            cells.setdefault(name, {})[rid] = {"o": t.get("outcome", ""), "d": detail}
-    return {"runs": runs, "tests": tests, "cells": cells}
+            if len(detail) > DETAIL:
+                detail = detail[:DETAIL] + " …"
+            cells.setdefault(name, {})[rid] = [t.get("outcome", ""), detail]
+    inventory = []
+    inv_path = os.path.join(ROOT, "inventory.json")
+    if os.path.exists(inv_path):
+        with open(inv_path) as f:
+            counts = {}
+            for x in json.load(f):
+                key = (x["module"].split(".")[0], x["kind"])
+                c = counts.setdefault(key, [0, 0])
+                c[0] += 1
+                c[1] += 1 if x.get("tests", 0) else 0
+            inventory = [{"lib": k[0], "kind": k[1], "n": v[0], "tested": v[1]} for k, v in sorted(counts.items())]
+    return {"runs": runs, "tests": tests, "cells": cells, "inventory": inventory,
+            "results_url": f"{REPOS['NumLeanFalse'][0]}/blob/main/results/"}
 
 
 PAGE = r"""<title>NumLeanFalse</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
-/* Layout: a lab register. A short statement, the runs as columns of one matrix (tests down, machines across),
-   the cell is the verdict; everything else is detail on demand. */
+/* Layout: a lab register. Pick machines in the upper table, read the tests against them in the lower one;
+   a row is a test, a column a machine, a cell the verdict. Everything else is detail on demand. */
 :root {
   --bg: #f6f6f9; --surface: #ffffff; --sunk: #eeeef3; --line: #dcdce6; --fg: #1b1b26; --dim: #5d5d70;
   --accent: #3a3fa8;
@@ -103,223 +154,401 @@ PAGE = r"""<title>NumLeanFalse</title>
   --skip: #a0a0b6; --skip-bg: #2a2a38;
   color-scheme: dark }
 body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; line-height: 1.5; }
-.wrap { max-width: 1180px; margin: 0 auto; padding-block: 2.2rem 4rem;
+.wrap { max-width: 1240px; margin: 0 auto; padding-block: 2rem 4rem;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
   display: flex; flex-direction: column; gap: 2.2rem; }
-h1 { font-family: var(--mono); font-weight: 600; font-size: 1.7rem; letter-spacing: -0.02em; margin: 0; }
+h1 { font-family: var(--mono); font-weight: 600; font-size: 1.6rem; letter-spacing: -0.02em; margin: 0; }
 h1 .turn { color: var(--false); }
-h2 { font-size: 0.78rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); margin: 0 0 0.8rem; }
+h2 { font-size: 0.78rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); margin: 0 0 0.7rem; }
 p { margin: 0; }
-.lede { max-width: 65ch; color: var(--dim); margin-top: 0.6rem; }
-.lede code, .mono { font-family: var(--mono); font-size: 0.92em; }
-header .facts { display: flex; flex-wrap: wrap; gap: 0.4rem 2rem; margin-top: 1.1rem; font-variant-numeric: tabular-nums; }
-header .facts b { font-family: var(--mono); font-weight: 600; font-size: 1.25rem; margin-right: 0.35rem; }
-header .facts span { color: var(--dim); }
+a { color: var(--accent); }
+.lede { max-width: 62ch; color: var(--dim); margin-top: 0.4rem; }
+.mono, code { font-family: var(--mono); font-size: 0.92em; }
+.facts { display: flex; flex-wrap: wrap; gap: 0.3rem 1.8rem; margin-top: 0.9rem; font-variant-numeric: tabular-nums; }
+.facts b { font-family: var(--mono); font-weight: 600; font-size: 1.2rem; margin-right: 0.35rem; }
+.facts span { color: var(--dim); }
 
-.runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 0.9rem; }
-.run { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 0.95rem 1.05rem; min-width: 0;
-  display: flex; flex-direction: column; gap: 0.7rem; }
-.run h3 { margin: 0; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
-.run .sub { color: var(--dim); font-size: 0.85rem; overflow-wrap: anywhere; }
-.run dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 0.15rem 0.8rem; font-size: 0.82rem; }
-.run dt { color: var(--dim); }
-.run dd { margin: 0; font-family: var(--mono); font-size: 0.78rem; overflow-wrap: anywhere; min-width: 0; }
-.layers { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.7rem; font-size: 0.82rem; align-items: center; }
-.layers .ln { color: var(--dim); }
-.tally { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.controls { display: flex; flex-wrap: wrap; gap: 0.5rem 0.9rem; align-items: center; margin-bottom: 0.7rem; font-size: 0.86rem; }
+.controls input[type="search"], .controls select { font: inherit; font-size: 0.84rem; padding: 0.28rem 0.5rem; border: 1px solid var(--line);
+  border-radius: 3px; background: var(--surface); color: var(--fg); max-width: 100%; }
+.controls input[type="search"] { width: 15rem; }
+.controls select { max-width: 13rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.chip, .btn { font: inherit; font-size: 0.82rem; cursor: pointer; padding: 0.24rem 0.6rem; border-radius: 3px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--dim); }
+.chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.btn { color: var(--fg); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+label.check { display: inline-flex; gap: 0.4rem; align-items: center; cursor: pointer; }
+.note { color: var(--dim); font-size: 0.84rem; }
 
-.pill { display: inline-flex; align-items: center; gap: 0.3rem; font-family: var(--mono); font-size: 0.76rem; font-weight: 500;
-  padding: 0.08rem 0.45rem; border-radius: 3px; white-space: nowrap; border: 1px solid transparent; font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.scroll.tall { max-height: 23rem; overflow-y: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+th, td { text-align: left; padding: 0.36rem 0.7rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+thead th { font-weight: 600; font-size: 0.78rem; color: var(--dim); background: var(--surface); position: sticky; top: 0; z-index: 2; white-space: nowrap; }
+thead th button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+tbody tr:last-child td { border-bottom: 0; }
+#runs td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#runs td.dev { font-weight: 600; white-space: normal; min-width: 11rem; }
+#runs td.dev small { display: block; font-weight: 400; color: var(--dim); }
+#runs tr.on td { background: var(--sunk); }
+#runs td.m { font-family: var(--mono); font-size: 0.78rem; }
+.tally { display: inline-flex; gap: 0.25rem; }
+
+.pill { display: inline-flex; align-items: center; font-family: var(--mono); font-size: 0.75rem; font-weight: 500;
+  padding: 0.06rem 0.42rem; border-radius: 3px; white-space: nowrap; border: 1px solid transparent; font-variant-numeric: tabular-nums; }
 .pill.holds { color: var(--holds); background: var(--holds-bg); }
 .pill.refuted { color: var(--false); background: var(--false-bg); font-weight: 600; }
 .pill.refuted.soft { background: transparent; border-color: var(--false); font-weight: 500; }
 .pill.timeout, .pill.crashed, .pill.error { color: var(--wait); background: var(--wait-bg); }
 .pill.skipped, .pill.none { color: var(--skip); background: var(--skip-bg); }
 
-.controls { display: flex; flex-wrap: wrap; gap: 0.5rem 1.2rem; align-items: center; margin-bottom: 0.8rem; font-size: 0.86rem; }
-.chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
-.chip { font: inherit; font-size: 0.82rem; cursor: pointer; padding: 0.22rem 0.6rem; border-radius: 3px;
-  border: 1px solid var(--line); background: var(--surface); color: var(--dim); }
-.chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.chip:focus-visible, td.cell button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-label.check { display: inline-flex; gap: 0.4rem; align-items: center; cursor: pointer; }
+#matrix thead th { vertical-align: bottom; white-space: normal; min-width: 7rem; max-width: 12rem; overflow-wrap: anywhere; color: var(--fg); }
+#matrix thead th small { display: block; font-weight: 400; color: var(--dim); }
+#matrix th.name, #matrix td.name { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 13rem; }
+#matrix thead th.name { z-index: 3; }
+#matrix td.name button { font-family: var(--mono); font-size: 0.8rem; background: none; border: 0; padding: 0; cursor: pointer; color: var(--fg); text-align: left; }
+#matrix td.name .lay { color: var(--dim); margin-right: 0.5rem; font-size: 0.72rem; font-family: var(--mono); }
+#matrix tr.group td { background: var(--sunk); font-size: 0.8rem; color: var(--dim); }
+#matrix tr.group td b { font-family: var(--mono); font-weight: 600; color: var(--fg); }
+#matrix td.cell button { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+#matrix tr.sel td.name button { color: var(--accent); font-weight: 600; }
+.dist { display: flex; align-items: center; gap: 0.5rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bar { display: flex; gap: 2px; width: 84px; height: 9px; flex: none; }
+.bar i { display: block; height: 100%; border-radius: 2px; min-width: 2px; }
+.bar .holds { background: var(--holds); } .bar .refuted { background: var(--false); }
+.bar .other { background: var(--wait); } .bar .none { background: var(--line); }
+.dist span { font-family: var(--mono); font-size: 0.76rem; color: var(--dim); }
 
-.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
-table { border-collapse: collapse; width: 100%; font-size: 0.86rem; }
-th, td { text-align: left; padding: 0.38rem 0.7rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
-thead th { font-weight: 600; font-size: 0.8rem; vertical-align: bottom; min-width: 7.5rem; max-width: 13rem; overflow-wrap: anywhere; background: var(--surface); }
-thead th small { display: block; font-weight: 400; color: var(--dim); }
-th.name, td.name { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 12rem; }
-td.name { font-family: var(--mono); font-size: 0.8rem; }
-td.name .lay { color: var(--dim); margin-right: 0.55rem; font-size: 0.74rem; }
-tr.group td { background: var(--sunk); font-size: 0.8rem; color: var(--dim); position: sticky; left: 0; }
-tr.group td b { font-family: var(--mono); font-weight: 600; color: var(--fg); }
-tbody tr:last-child td { border-bottom: 0; }
-td.cell button { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-tr.sel td.name { color: var(--accent); font-weight: 600; }
+#tip { position: fixed; z-index: 20; max-width: 26rem; background: var(--fg); color: var(--bg); border-radius: 5px;
+  padding: 0.6rem 0.75rem; font-size: 0.82rem; line-height: 1.45; pointer-events: none; box-shadow: 0 6px 22px rgba(0,0,0,0.25); }
+#tip b { display: block; font-family: var(--mono); font-weight: 600; margin-bottom: 0.25rem; }
+#tip em { display: block; font-style: normal; opacity: 0.75; margin-top: 0.35rem; }
 
 .detail { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 1rem 1.1rem; margin-top: 0.9rem;
-  display: flex; flex-direction: column; gap: 0.6rem; }
+  display: flex; flex-direction: column; gap: 0.7rem; }
 .detail .head { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; align-items: baseline; }
-.detail .head .mono { font-weight: 600; }
+.detail .head .mono { font-weight: 600; font-size: 1rem; }
 .detail .doc { max-width: 75ch; }
-.detail .meta { color: var(--dim); font-size: 0.85rem; overflow-wrap: anywhere; }
+.detail dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; font-size: 0.86rem; }
+.detail dt { color: var(--dim); }
+.detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.detail dd a, .detail dd span.mono { font-family: var(--mono); font-size: 0.82rem; }
 .detail pre { margin: 0; background: var(--sunk); border-radius: 4px; padding: 0.7rem 0.8rem; font-family: var(--mono); font-size: 0.78rem;
-  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22rem; overflow-y: auto; }
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow-y: auto; }
+.detail .across { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; }
+.detail .across div { display: flex; gap: 0.6rem; align-items: baseline; }
+.detail .across span.who { color: var(--dim); min-width: 0; overflow-wrap: anywhere; }
 
-.legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.7rem 1.6rem; font-size: 0.86rem; }
-.legend div { min-width: 0; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 2.2rem; }
+.two > * { min-width: 0; }
+.legend { display: flex; flex-direction: column; gap: 0.6rem; font-size: 0.86rem; }
 .legend b { font-family: var(--mono); font-weight: 600; }
 .legend span { color: var(--dim); display: block; }
-footer { color: var(--dim); font-size: 0.85rem; max-width: 70ch; }
-footer code { font-family: var(--mono); font-size: 0.92em; color: var(--fg); }
+#inv td, #inv th { font-variant-numeric: tabular-nums; }
+#inv td.n { text-align: right; font-family: var(--mono); font-size: 0.8rem; }
+footer { color: var(--dim); font-size: 0.85rem; max-width: 72ch; }
+footer code { color: var(--fg); }
 </style>
 
 <div class="wrap">
   <header>
     <h1>NumLean<span class="turn">False</span></h1>
-    <p class="lede">A definition with <code>@[implemented_by]</code> or <code>@[extern]</code> has a logical body and a body that runs.
-      Each test runs one and compares it with the other. Where they differ, a theorem that holds by <code>rfl</code> is false of
-      what runs, and <code>native_decide</code> proves <code>False</code>. Whether they differ depends on the machine: one column per run.</p>
+    <p class="lede">Attempts to prove <code>False</code> from the trusted run-time code of NumLean, on real hardware.
+      A row is a test, a column is a machine.</p>
     <div class="facts" id="facts"></div>
   </header>
 
   <section>
     <h2>Runs</h2>
-    <div class="runs" id="runs"></div>
+    <div class="controls">
+      <input type="search" id="q" placeholder="Search device, driver, host, version…" aria-label="Search the runs">
+      <span id="facets" class="controls" style="margin:0"></span>
+      <label class="check"><input type="checkbox" id="latest"> newest per machine</label>
+    </div>
+    <div class="controls">
+      <span class="note" id="runCount"></span>
+      <button class="btn" type="button" id="cmpShown">Compare the ones shown</button>
+      <button class="btn" type="button" id="cmpNone">Compare none</button>
+      <span class="note">Tick runs to put them side by side below.</span>
+    </div>
+    <div class="scroll tall"><table id="runs"></table></div>
   </section>
 
   <section>
-    <h2>Tests by target</h2>
+    <h2>Tests</h2>
     <div class="controls">
       <div class="chips" id="layerChips" role="group" aria-label="Layers"></div>
-      <label class="check"><input type="checkbox" id="onlyFalse"> only refuted somewhere</label>
-      <label class="check"><input type="checkbox" id="onlyDiff"> only where runs disagree</label>
+      <label>group by <select id="groupBy"><option value="target">target</option><option value="exploits">what it goes after</option><option value="layer">layer</option></select></label>
+      <label class="check"><input type="checkbox" id="onlyFalse"> refuted somewhere</label>
+      <label class="check"><input type="checkbox" id="onlyDiff"> runs disagree</label>
     </div>
     <div class="scroll"><table id="matrix"></table></div>
     <div class="detail" id="detail" hidden></div>
   </section>
 
-  <section>
-    <h2>Layers: what a refutation means</h2>
-    <div class="legend">
-      <div><b>L0 plumbing</b><span>No floating-point arithmetic: reals are moved, integers computed, launches set up. A refutation is a bug on every device.</span></div>
-      <div><b>L1 exact core</b><span><code class="mono">+ − ×</code>, comparisons, min, max, abs give the host's bits. A refutation is a bug, or a device that does not follow IEEE 754.</span></div>
-      <div><b>L2 claimed</b><span><code class="mono">/</code> and sqrt give the host's bits. Expected to fail on a device without correctly rounded division.</span></div>
-      <div><b>L3 lawful</b><span>Only NumLean's rounding laws, not the bits. No test yet.</span></div>
-      <div><b>L4 unspecified</b><span>exp, log, sin, cos give the host's bits. Expected to fail nearly everywhere: no standard fixes them. Shown outlined.</span></div>
-    </div>
-  </section>
+  <div class="two">
+    <section>
+      <h2>Layers: what a refutation means</h2>
+      <div class="legend">
+        <div><b>L0 plumbing</b><span>No floating-point arithmetic: reals are moved, integers computed, launches set up. A refutation is a bug on every device.</span></div>
+        <div><b>L1 exact core</b><span><code>+ − ×</code>, comparisons, min, max, abs give the host's bits. A refutation is a bug, or a device that does not follow IEEE 754.</span></div>
+        <div><b>L2 claimed</b><span><code>/</code> and sqrt give the host's bits. Expected to fail on a device without correctly rounded division.</span></div>
+        <div><b>L3 lawful</b><span>Only NumLean's rounding laws, not the bits. No test yet.</span></div>
+        <div><b>L4 unspecified</b><span>exp, log, sin, cos give the host's bits. Expected to fail nearly everywhere; shown outlined.</span></div>
+      </div>
+    </section>
+    <section>
+      <h2>Trusted declarations and their tests</h2>
+      <div class="scroll"><table id="inv"></table></div>
+      <p class="note" style="margin-top:0.6rem">Found by attribute. Not everything trusted has one: a printer whose output a device runs,
+        a string a backend prints, a constructor whose fields the run-time code believes, an attribute of a library that attaches code.
+        A test names such a target with <code>trusted%</code>.</p>
+    </section>
+  </div>
 
   <footer>
     Add your machine: run <code>lake exe numleanfalse</code> and open a pull request with the file it writes under
-    <code>results/</code>. All NaNs count as one value. A filled <span class="pill refuted">⊢ False</span> is a refutation in layers 0 to 2;
-    an outlined one is in layer 4.
+    <code>results/</code>. All NaNs count as one value. <span class="pill refuted">⊢ False</span> means the run-time code
+    disagreed with its specification there, so the theorem named for the test is false of what runs.
   </footer>
 </div>
+<div id="tip" hidden></div>
 
 <script>
 const DATA = /*DATA*/;
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const WORD = { holds: "holds", refuted: "⊢ False", timeout: "timeout", crashed: "crashed", error: "error", skipped: "skipped" };
-const cellOf = (t, r) => (DATA.cells[t.name] || {})[r.id];
+const ORDER = ["refuted", "timeout", "crashed", "error", "holds", "skipped"];
+const outcome = (t, r) => { const c = (DATA.cells[t.name] || {})[r.id]; return c ? c[0] : ""; };
+const detailOf = (t, r) => { const c = (DATA.cells[t.name] || {})[r.id]; return c ? c[1] : ""; };
 const pill = (o, layer, n) => {
   const p = el("span", "pill " + (o || "none") + (o === "refuted" && layer >= 3 ? " soft" : ""));
   p.textContent = (n != null ? n + " " : "") + (o ? WORD[o] || o : "not run");
   return p;
 };
-const state = { layers: new Set(DATA.tests.map(t => t.layer)), onlyFalse: false, onlyDiff: false, sel: null };
-try { const s = JSON.parse(localStorage.getItem("nlf") || "{}"); if (s.layers) state.layers = new Set(s.layers); state.onlyFalse = !!s.onlyFalse; state.onlyDiff = !!s.onlyDiff; } catch (e) {}
-const save = () => { try { localStorage.setItem("nlf", JSON.stringify({ layers: [...state.layers], onlyFalse: state.onlyFalse, onlyDiff: state.onlyDiff })); } catch (e) {} };
+const machine = (r) => [r.device, r.platform, r.cpu].join("|");
+const day = (r) => (r.date || "").slice(0, 10);
 
-// the headline facts
+// ---- state
+const FACETS = [["platform", "Platform"], ["device", "Device"], ["lean", "Lean"], ["kernel", "NumLeanKernel"], ["libc", "C library"]];
+const state = { q: "", facet: {}, latest: false, cmp: null, layers: null, groupBy: "target", onlyFalse: false, onlyDiff: false,
+  sort: "date", sel: null };
+try {
+  const s = JSON.parse(localStorage.getItem("nlf2") || "{}");
+  for (const k of ["groupBy", "onlyFalse", "onlyDiff", "latest"]) if (k in s) state[k] = s[k];
+  if (s.layers) state.layers = new Set(s.layers);
+  if (s.cmp) state.cmp = new Set(s.cmp.filter(id => DATA.runs.some(r => r.id === id)));
+} catch (e) {}
+if (!state.layers) state.layers = new Set(DATA.tests.map(t => t.layer));
+if (!state.cmp || !state.cmp.size) {
+  // by default: the newest run of each machine, at most six
+  state.cmp = new Set(); const seen = new Set();
+  for (const r of DATA.runs) if (!seen.has(machine(r)) && state.cmp.size < 6) { seen.add(machine(r)); state.cmp.add(r.id); }
+}
+const save = () => { try { localStorage.setItem("nlf2", JSON.stringify({ groupBy: state.groupBy, onlyFalse: state.onlyFalse,
+  onlyDiff: state.onlyDiff, latest: state.latest, layers: [...state.layers], cmp: [...state.cmp] })); } catch (e) {} };
+
+function shownRuns() {
+  const q = state.q.trim().toLowerCase();
+  let rs = DATA.runs.filter(r => {
+    for (const [k] of FACETS) if (state.facet[k] && r[k] !== state.facet[k]) return false;
+    if (!q) return true;
+    return [r.device, r.platform, r.version, r.driver, r.cpu, r.system, r.libc, r.cc, r.leanc, r.lean, r.kernel, r.opencl, r.numlean, r.date, r.id]
+      .join(" ").toLowerCase().includes(q);
+  });
+  if (state.latest) { const seen = new Set(); rs = rs.filter(r => !seen.has(machine(r)) && seen.add(machine(r))); }
+  if (state.sort === "device") rs = [...rs].sort((a, b) => a.device.localeCompare(b.device));
+  if (state.sort === "false") rs = [...rs].sort((a, b) => count(b, 0, "refuted") - count(a, 0, "refuted"));
+  return rs;
+}
+const count = (r, layer, o) => DATA.tests.filter(t => (layer === null || t.layer === layer) && outcome(t, r) === o).length;
+const comparedRuns = () => DATA.runs.filter(r => state.cmp.has(r.id));
+
+// ---- the headline facts
 (() => {
-  const everywhere = DATA.tests.filter(t => DATA.runs.length && DATA.runs.every(r => (cellOf(t, r) || {}).o === "refuted"));
-  const hard = everywhere.filter(t => t.layer === 0).length;
-  const targets = new Set(DATA.tests.map(t => t.target)).size;
-  const facts = [[DATA.runs.length, DATA.runs.length === 1 ? "run" : "runs"], [DATA.tests.length, "tests"], [targets, "targets"],
-    [everywhere.length, "refuted on every run"], [hard, "of those without floating point"]];
+  const all = DATA.tests.filter(t => DATA.runs.length && DATA.runs.every(r => outcome(t, r) === "refuted"));
+  const machines = new Set(DATA.runs.map(machine)).size;
+  const facts = [[DATA.runs.length, DATA.runs.length === 1 ? "run" : "runs"], [machines, machines === 1 ? "machine" : "machines"],
+    [DATA.tests.length, "tests"], [all.length, "refuted on every run"], [all.filter(t => t.layer === 0).length, "of those without floating point"]];
   for (const [n, w] of facts) { const d = el("div"); d.append(el("b", null, n), el("span", null, w)); $("facts").append(d); }
 })();
 
-// one card per run
-for (const r of DATA.runs) {
-  const c = el("article", "run");
-  const h = el("div"); h.append(el("h3", null, r.device), el("div", "sub", [r.platform, r.version].filter(Boolean).join(" · ")));
-  const lay = el("div", "layers");
-  for (const L of [0, 1, 2, 3, 4]) {
-    const ts = DATA.tests.filter(t => t.layer === L && cellOf(t, r));
-    if (!ts.length) continue;
-    const tally = el("div", "tally"); const count = {};
-    for (const t of ts) { const o = cellOf(t, r).o; count[o] = (count[o] || 0) + 1; }
-    for (const o of ["holds", "refuted", "timeout", "crashed", "error", "skipped"]) if (count[o]) tally.append(pill(o, L, count[o]));
-    lay.append(el("span", "ln", "L" + L + " " + ts[0].layer_name), tally);
+// ---- the facets
+for (const [k, label] of FACETS) {
+  const values = [...new Set(DATA.runs.map(r => r[k]).filter(Boolean))].sort();
+  if (values.length < 2) continue;
+  const s = el("select"); s.id = "facet-" + k; s.setAttribute("aria-label", label);
+  s.append(new Option(label + ": all", ""));
+  for (const v of values) s.append(new Option(v, v));
+  s.onchange = () => { state.facet[k] = s.value; drawRuns(); drawTests(); };
+  $("facets").append(s);
+}
+$("q").oninput = (e) => { state.q = e.target.value; drawRuns(); drawTests(); };
+$("latest").checked = state.latest;
+$("latest").onchange = (e) => { state.latest = e.target.checked; save(); drawRuns(); drawTests(); };
+$("cmpShown").onclick = () => { state.cmp = new Set(shownRuns().slice(0, 12).map(r => r.id)); save(); drawRuns(); drawTests(); };
+$("cmpNone").onclick = () => { state.cmp = new Set(); save(); drawRuns(); drawTests(); };
+
+// ---- the runs
+function drawRuns() {
+  const rs = shownRuns(); const table = $("runs"); table.replaceChildren();
+  $("runCount").textContent = rs.length + " of " + DATA.runs.length + " runs shown, " + state.cmp.size + " compared.";
+  const head = el("tr");
+  const cols = [["", null], ["Device", "device"], ["Driver", null], ["Host", null], ["C library", null], ["Lean", null], ["NumLeanKernel", null],
+    ["Date", "date"], ["L0", "false"], ["L1–2", null], ["L4", null]];
+  for (const [label, sort] of cols) {
+    const th = el("th");
+    if (sort) { const b = el("button", null, label + (state.sort === sort ? " ↓" : "")); b.type = "button"; b.title = "Sort by this column";
+      b.onclick = () => { state.sort = sort; drawRuns(); }; th.append(b); }
+    else th.textContent = label;
+    head.append(th);
   }
-  const dl = el("dl");
-  const rows = [["driver", r.driver], ["correct / and sqrt", r.divsqrt], ["largest work-group", r.maxgroup], ["host", r.cpu],
-    ["system", r.system], ["C library", r.libc], ["cc", r.cc], ["leanc", r.leanc], ["Lean", r.lean], ["flags", r.flags],
-    ["NumLeanFalse", r.rev + (r.modified ? " (modified)" : "")], ["NumLeanKernel", r.kernel], ["NumLeanOpenCL", r.opencl], ["NumLean", r.numlean],
-    ["random kernels", r.fuzz !== "" ? r.fuzz + " from seed " + r.seed : ""], ["date", r.date]];
-  for (const [k, v] of rows) if (v) dl.append(el("dt", null, k), el("dd", null, v));
-  c.append(h, lay, dl); $("runs").append(c);
+  const thead = el("thead"); thead.append(head); table.append(thead);
+  const tbody = el("tbody");
+  for (const r of rs) {
+    const tr = el("tr", state.cmp.has(r.id) ? "on" : "");
+    const box = el("input"); box.type = "checkbox"; box.id = "cmp-" + r.id; box.checked = state.cmp.has(r.id);
+    box.setAttribute("aria-label", "Compare " + r.device);
+    box.onchange = () => { box.checked ? state.cmp.add(r.id) : state.cmp.delete(r.id); save(); drawRuns(); drawTests(); };
+    const c0 = el("td"); c0.append(box);
+    const dev = el("td", "dev", r.device); dev.append(el("small", null, [r.platform, r.version].filter(Boolean).join(" · ")));
+    const tally = (layers) => {
+      const td = el("td"); const w = el("span", "tally"); const n = {};
+      for (const t of DATA.tests) if (layers.includes(t.layer)) { const o = outcome(t, r); if (o) n[o] = (n[o] || 0) + 1; }
+      for (const o of ORDER) if (n[o] && o !== "skipped") w.append(pill(o, layers[0], n[o]));
+      td.append(w); return td;
+    };
+    tr.append(c0, dev, el("td", "m", r.driver || "–"), el("td", null, r.cpu || "–"), el("td", "m", r.libc || "–"), el("td", "m", r.lean || "–"),
+      el("td", "m", r.kernel || "–"), el("td", "m", day(r) || "–"), tally([0]), tally([1, 2]), tally([3, 4]));
+    tr.title = ["system " + r.system, "cc " + r.cc, "leanc " + r.leanc, "flags " + r.flags, "NumLeanFalse " + r.rev + (r.modified ? " (modified)" : ""),
+      "NumLeanOpenCL " + r.opencl, "NumLean " + r.numlean, "largest work-group " + r.maxgroup, "correct / and sqrt: " + r.divsqrt,
+      "random kernels " + r.fuzz + " from seed " + r.seed].join("\n");
+    tbody.append(tr);
+  }
+  if (!rs.length) { const tr = el("tr"); const td = el("td", null, DATA.runs.length ? "No run matches." : "No result files yet."); td.colSpan = cols.length; tr.append(td); tbody.append(tr); }
+  table.append(tbody);
 }
 
-// the layer chips
+// ---- the tests
 const LAYERS = [...new Set(DATA.tests.map(t => t.layer))].sort();
 for (const L of LAYERS) {
   const name = (DATA.tests.find(t => t.layer === L) || {}).layer_name || "";
   const b = el("button", "chip", "L" + L + " " + name); b.type = "button"; b.id = "layer" + L;
   b.setAttribute("aria-pressed", state.layers.has(L));
-  b.onclick = () => { state.layers.has(L) ? state.layers.delete(L) : state.layers.add(L); b.setAttribute("aria-pressed", state.layers.has(L)); save(); draw(); };
+  b.onclick = () => { state.layers.has(L) ? state.layers.delete(L) : state.layers.add(L); b.setAttribute("aria-pressed", state.layers.has(L)); save(); drawTests(); };
   $("layerChips").append(b);
 }
-$("onlyFalse").checked = state.onlyFalse; $("onlyDiff").checked = state.onlyDiff;
-$("onlyFalse").onchange = (e) => { state.onlyFalse = e.target.checked; save(); draw(); };
-$("onlyDiff").onchange = (e) => { state.onlyDiff = e.target.checked; save(); draw(); };
+$("groupBy").value = state.groupBy; $("onlyFalse").checked = state.onlyFalse; $("onlyDiff").checked = state.onlyDiff;
+$("groupBy").onchange = (e) => { state.groupBy = e.target.value; save(); drawTests(); };
+$("onlyFalse").onchange = (e) => { state.onlyFalse = e.target.checked; save(); drawTests(); };
+$("onlyDiff").onchange = (e) => { state.onlyDiff = e.target.checked; save(); drawTests(); };
+
+const tip = $("tip");
+function showTip(t, at) {
+  tip.replaceChildren(el("b", null, t.name), document.createTextNode(t.doc));
+  tip.append(el("em", null, "Goes after: " + t.exploits + ". Click for the code."));
+  tip.hidden = false;
+  const b = at.getBoundingClientRect(); const w = Math.min(416, window.innerWidth - 24);
+  tip.style.left = Math.max(12, Math.min(b.left, window.innerWidth - w - 12)) + "px";
+  const below = b.bottom + 8; tip.style.top = (below + tip.offsetHeight > window.innerHeight ? Math.max(8, b.top - tip.offsetHeight - 8) : below) + "px";
+}
+const hideTip = () => { tip.hidden = true; };
+
+function distribution(t, rs) {
+  const n = { holds: 0, refuted: 0, other: 0, none: 0 };
+  for (const r of rs) { const o = outcome(t, r); n[o === "holds" || o === "refuted" ? o : o ? "other" : "none"]++; }
+  const d = el("div", "dist"); const bar = el("div", "bar");
+  for (const k of ["refuted", "other", "holds", "none"]) if (n[k]) { const i = el("i", k); i.style.flex = n[k]; bar.append(i); }
+  const ran = rs.length - n.none;
+  d.append(bar, el("span", null, n.refuted ? n.refuted + "/" + ran + " ⊢ False" : n.other ? n.other + "/" + ran + " no answer" : ran ? "holds on " + ran : "not run"));
+  d.title = n.refuted + " refuted, " + n.holds + " hold, " + n.other + " timed out or crashed, " + n.none + " not run, of " + rs.length + " runs shown";
+  return d;
+}
 
 function showDetail(t, r) {
-  const c = cellOf(t, r); const d = $("detail"); d.replaceChildren(); d.hidden = false;
-  const head = el("div", "head"); head.append(el("span", "mono", t.name), pill(c && c.o, t.layer), el("span", "meta", "on " + r.device));
+  const d = $("detail"); d.replaceChildren(); d.hidden = false;
+  const head = el("div", "head"); head.append(el("span", "mono", t.name), el("span", "note", "layer " + t.layer + ", " + t.layer_name));
   d.append(head, el("p", "doc", t.doc));
-  d.append(el("div", "meta", "layer " + t.layer + " (" + t.layer_name + ") · target " + t.target + (t.breaks ? " · refutes " + t.breaks : "")));
-  if (t.assumes) d.append(el("div", "meta", "Assumes, without a proof: " + t.assumes + "."));
-  if (c && c.d) d.append(el("pre", null, c.d));
+  const dl = el("dl");
+  const row = (k, text, url, mono) => { if (!text) return; const dd = el("dd");
+    if (url) { const a = el("a", null, text); a.href = url; a.target = "_blank"; a.rel = "noopener"; dd.append(a); } else dd.append(el("span", mono ? "mono" : null, text));
+    dl.append(el("dt", null, k), dd); };
+  row("goes after", t.exploits);
+  row("the test", t.src, t.src_url, true);
+  row("target (" + (t.kind || "trusted") + ")", t.target, t.target_url, true);
+  row("what runs instead", t.body, t.body_url, true);
+  row("a difference refutes", t.breaks, null, true);
+  row("assumes, without a proof", t.assumes);
+  d.append(dl);
+  if (r) {
+    const h = el("div", "head"); h.append(pill(outcome(t, r), t.layer), el("span", "note", "on " + r.device + (day(r) ? ", " + day(r) : "")));
+    const a = el("a", "note", "whole result file"); a.href = DATA.results_url + r.id + ".json"; a.target = "_blank"; a.rel = "noopener"; h.append(a);
+    d.append(h); const text = detailOf(t, r); if (text) d.append(el("pre", null, text));
+  }
+  const rs = shownRuns(); const by = {};
+  for (const x of rs) { const o = outcome(t, x) || "none"; (by[o] = by[o] || []).push(x.device + (day(x) ? " (" + day(x) + ")" : "")); }
+  const across = el("div", "across"); across.append(el("div", "note", "Across the " + rs.length + " runs shown above:"));
+  for (const o of [...ORDER, "none"]) if (by[o]) { const line = el("div"); line.append(pill(o === "none" ? "" : o, t.layer, by[o].length), el("span", "who", by[o].slice(0, 30).join(", ") + (by[o].length > 30 ? ", …" : ""))); across.append(line); }
+  d.append(across);
 }
 
-function draw() {
+function drawTests() {
   const table = $("matrix"); table.replaceChildren();
-  const thead = el("thead"); const hr = el("tr"); hr.append(el("th", "name", "test"));
-  for (const r of DATA.runs) { const th = el("th", null, r.device); th.append(el("small", null, [r.platform, r.driver].filter(Boolean).join(" · "))); hr.append(th); }
-  thead.append(hr); table.append(thead);
-  const tbody = el("tbody"); let group = null; let shown = 0;
-  for (const t of DATA.tests) {
-    if (!state.layers.has(t.layer)) continue;
-    const os = DATA.runs.map(r => (cellOf(t, r) || {}).o || "");
-    if (state.onlyFalse && !os.includes("refuted")) continue;
-    if (state.onlyDiff && new Set(os).size < 2) continue;
-    const g = t.target + "|" + t.breaks;
-    if (g !== group) {
-      group = g; const tr = el("tr", "group"); const td = el("td"); td.colSpan = DATA.runs.length + 1;
-      td.append("target ", el("b", null, t.target));
-      if (t.breaks) td.append(" · a difference refutes ", el("b", null, t.breaks));
+  const shown = shownRuns(); const cmp = comparedRuns();
+  const hr = el("tr"); hr.append(el("th", "name", "test"), el("th", null, "the " + shown.length + " runs shown"));
+  for (const r of cmp) { const th = el("th", null, r.device); th.append(el("small", null, [r.driver, r.lean && "Lean " + r.lean, day(r)].filter(Boolean).join(" · "))); hr.append(th); }
+  const thead = el("thead"); thead.append(hr); table.append(thead);
+  const key = (t) => state.groupBy === "target" ? t.target + "|" + t.breaks : state.groupBy === "exploits" ? t.exploits : "L" + t.layer;
+  let tests = DATA.tests.filter(t => state.layers.has(t.layer));
+  if (state.onlyFalse) tests = tests.filter(t => shown.concat(cmp).some(r => outcome(t, r) === "refuted"));
+  if (state.onlyDiff) tests = tests.filter(t => new Set((cmp.length > 1 ? cmp : shown).map(r => outcome(t, r))).size > 1);
+  if (state.groupBy !== "target") { const first = {}; tests.forEach((t, i) => { if (!(key(t) in first)) first[key(t)] = i; });
+    tests = [...tests].sort((a, b) => first[key(a)] - first[key(b)]); }
+  const tbody = el("tbody"); let group = null;
+  for (const t of tests) {
+    if (key(t) !== group) {
+      group = key(t); const tr = el("tr", "group"); const td = el("td"); td.colSpan = cmp.length + 2;
+      if (state.groupBy === "target") { td.append("target ", el("b", null, t.target)); if (t.breaks) td.append(" · a difference refutes ", el("b", null, t.breaks)); }
+      else if (state.groupBy === "exploits") td.append("goes after: ", el("b", null, t.exploits));
+      else td.append(el("b", null, "L" + t.layer + " " + t.layer_name));
       tr.append(td); tbody.append(tr);
     }
-    const tr = el("tr"); if (state.sel && state.sel[0] === t.name) tr.className = "sel";
-    const name = el("td", "name"); name.append(el("span", "lay", "L" + t.layer), t.name.split("/").slice(1).join("/")); name.title = t.doc; tr.append(name);
-    for (const r of DATA.runs) {
-      const c = cellOf(t, r); const td = el("td", "cell"); const b = el("button"); b.type = "button";
-      b.append(pill(c && c.o, t.layer)); b.title = c ? (c.d || "").split("\n")[0].slice(0, 200) : "this run has no such test";
-      b.setAttribute("aria-label", t.name + " on " + r.device + ": " + (c ? c.o : "not run"));
-      b.onclick = () => { state.sel = [t.name, r.id]; draw(); showDetail(t, r); };
+    const tr = el("tr", state.sel === t.name ? "sel" : "");
+    const name = el("td", "name"); const nb = el("button"); nb.type = "button";
+    nb.append(el("span", "lay", "L" + t.layer), state.groupBy === "target" ? t.name.split("/").slice(1).join("/") : t.name);
+    nb.onclick = () => { state.sel = t.name; hideTip(); drawTests(); showDetail(t, null); };
+    nb.onmouseenter = nb.onfocus = () => showTip(t, nb); nb.onmouseleave = nb.onblur = hideTip;
+    name.append(nb); tr.append(name);
+    const dc = el("td"); dc.append(distribution(t, shown)); tr.append(dc);
+    for (const r of cmp) {
+      const td = el("td", "cell"); const b = el("button"); b.type = "button"; const o = outcome(t, r);
+      b.append(pill(o, t.layer)); b.title = o ? detailOf(t, r).split("\n")[0].slice(0, 220) : "this run has no such test";
+      b.setAttribute("aria-label", t.name + " on " + r.device + ": " + (o || "not run"));
+      b.onclick = () => { state.sel = t.name; drawTests(); showDetail(t, r); };
       td.append(b); tr.append(td);
     }
-    tbody.append(tr); shown++;
+    tbody.append(tr);
   }
-  if (!shown) { const tr = el("tr"); const td = el("td", null, DATA.runs.length ? "No test matches these filters." : "No result files yet."); td.colSpan = DATA.runs.length + 1; tr.append(td); tbody.append(tr); }
+  if (!tests.length) { const tr = el("tr"); const td = el("td", null, "No test matches these filters."); td.colSpan = cmp.length + 2; tr.append(td); tbody.append(tr); }
   table.append(tbody);
 }
-draw();
+
+// ---- the inventory
+(() => {
+  const table = $("inv"); const head = el("tr");
+  for (const h of ["Library", "Trusted by", "Declarations", "With a test"]) head.append(el("th", null, h));
+  const thead = el("thead"); thead.append(head); const tbody = el("tbody");
+  let n = 0, k = 0;
+  for (const x of DATA.inventory) { const tr = el("tr"); tr.append(el("td", null, x.lib), el("td", "mono", "@[" + x.kind + "]"), el("td", "n", x.n), el("td", "n", x.tested)); tbody.append(tr); n += x.n; k += x.tested; }
+  const tr = el("tr"); tr.append(el("td", null, "all"), el("td"), el("td", "n", n), el("td", "n", k)); tbody.append(tr);
+  table.append(thead, tbody);
+})();
+
+drawRuns(); drawTests();
+window.addEventListener("scroll", hideTip, true);
 </script>
 """
 

@@ -39,15 +39,30 @@ compilers, the compile flags, the revisions of all packages).
 
 ## The overview
 
-`python3 scripts/site.py` writes `_site/index.html`: one page, with one column per file in `results/` and one row
-per test, grouped by target. The workflow `.github/workflows/site.yml` rebuilds and publishes it with GitHub
+`python3 scripts/site.py` writes `_site/index.html`, one page from `results/*.json` and `inventory.json`: the runs
+as a table to search, filter and tick, the tests against the ticked runs side by side and against all runs shown
+as a share, each test with its description on hover and links to its code, its target and the run-time body. The workflow `.github/workflows/site.yml` rebuilds and publishes it with GitHub
 Pages on every push to `main` that changes a result (set the repository's Pages source to "GitHub Actions").
 
 ## How the tests are grouped
 
-One module per **target** under `NumLeanFalse/`: the declaration whose run-time body is run. A test names the
-**theorem** that a difference refutes, and both names are checked when the library is compiled (`target% f` fails
-unless `f` has `@[implemented_by]` or `@[extern]`; `theorem% t` fails unless `t` is a theorem).
+One module per **target** under `NumLeanFalse/`: the declaration whose run-time body is run. A test says
+
+* the **theorem** that a difference refutes (`theorem% t` fails to compile unless `t` is a theorem);
+* **what it goes after**, in a few words; tests of one weakness use the same words, so the overview can group
+  by it;
+* where it is written (`here%`), so the overview links to its code, to the target and to the run-time body.
+
+`target% f` fails to compile unless `f` has `@[implemented_by]` or `@[extern]` or is an axiom.
+
+**Not everything trusted has such an attribute.** A printer whose output a device runs is ordinary safe Lean; so
+is a string that a backend prints (`FnSpec.prim`), a constructor whose fields a run-time body believes
+(`AnyBuf.ints`), and an attribute of a library that attaches code (NumLeanKernel's `kernel_extern`). A test names
+such a target with `trusted% f "how it is trusted"`, which checks only that `f` exists.
+
+`lake exe numleanfalse --inventory` writes `inventory.json`: every declaration of the libraries that Lean's
+attributes show as trusted, and how many tests target it. It is the list the tests are measured against, and it is
+a lower bound, for the reason above.
 
 | Module | Target | Run-time body | Theorem a difference refutes |
 |---|---|---|---|
@@ -115,7 +130,7 @@ On an NVIDIA RTX 5070 Ti and on PoCL (see `results/`):
 Put it in the module of its target (or add a module for a new target and list it in `NumLeanFalse.lean`):
 
 ```lean
-mk "name" .plumbing "One sentence: what runs, and against what." do
+mk here% "name" .plumbing "what it goes after" "One sentence: what runs, and against what." do
   …                      -- an `IO Outcome`: `hostVsDevice k params ins n`, or `compare32 model device`
 ```
 
