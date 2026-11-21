@@ -47,6 +47,7 @@ def environment : IO Json := do
   let info ← try NumLean.OpenCL.deviceInfo catch e => pure s!"no OpenCL device: {e}"
   let dirty ← firstLine "git" #["status", "--porcelain", "--", ".", ":!results"]
   return Json.mkObj [
+    ("date", ← firstLine "date" #["-u", "+%Y-%m-%dT%H:%MZ"]),
     ("device", Json.mkObj [
       ("selected", Json.arr ((info.splitOn "\n").toArray.map Json.str)),
       ("available", Json.arr (devices.map Json.str)),
