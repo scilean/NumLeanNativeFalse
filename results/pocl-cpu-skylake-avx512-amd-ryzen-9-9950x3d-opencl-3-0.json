@@ -26,7 +26,7 @@
    "doc":
    "A copy with 62 unused `int` parameters: the launch has 66 arguments and NumLeanOpenCL takes 64. A refused launch must not return a value.",
    "detail":
-   "16 of 16 values differ (n = 16, 32-bit integers): [0] model 1.000000 (0x3f800000), device -0.000001 (0xb56a809e); [1] model 2.000000 (0x40000000), device 0.000000 (0x7); [2] model 3.000000 (0x40400000), device 0.000000 (0x0); [3] model 4.000000 (0x40800000), device 0.000000 (0x0) [stderr: [NumLeanOpenCL: launch: too many kernel arguments]]",
+   "16 of 16 values differ (n = 16, 32-bit integers): [0] model 1.000000 (0x3f800000), device -50736543156928512.000000 (0xdb34409e); [1] model 2.000000 (0x40000000), device 0.000000 (0x7); [2] model 3.000000 (0x40400000), device 0.000000 (0x0); [3] model 4.000000 (0x40800000), device 0.000000 (0x0) [stderr: [NumLeanOpenCL: launch: too many kernel arguments]]",
    "breaks": "KernelLang.KernelOps.run_eq",
    "assumes": ""},
   {"target": "KernelLang.runCL32",
@@ -401,7 +401,7 @@
    "lean": "4.36.0",
    "flags": "-mfma -ffp-contract=off",
    "cc": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
-   "NumLeanFalse_modified": true,
-   "NumLeanFalse": "82b140da25ae3cdd6eed63f30b2cd32147959f78",
+   "NumLeanFalse_modified": false,
+   "NumLeanFalse": "0b93b755948ddd66379dbeb83876c888bca9f009",
    "LEAN_CC": ""}},
  "arguments": {"timeout": 60, "seed": 1, "only": "", "fuzz": 200}}
