@@ -1,0 +1,144 @@
+import NumLeanFalse
+import NumLeanFalse.Report
+
+/-!
+# The runner: `lake exe numleanfalse`
+
+Every test runs in a process of its own with a time limit: a test may hang, or die of what it provokes (a read
+outside a buffer), and the others must still report. The parent prints the outcomes grouped by target and by the
+theorem a difference refutes, and writes a result file.
+
+```
+lake exe numleanfalse                 all tests, results/<device>.json
+  --list                              the tests, not run
+  --only <text>                       the tests whose name contains <text>
+  --fuzz <n>                          random kernels per fuzzer (default 200)
+  --seed <n>                          the first seed (default 1)
+  --timeout <seconds>                 per test (default 120)
+  --out <file>                        the result file ("-": none)
+```
+-/
+
+open NumLeanFalse Lean
+
+structure Config where
+  list : Bool := false
+  only : Option String := none
+  fuzz : Nat := 200
+  seed : Nat := 1
+  timeout : Nat := 120
+  out : Option String := none
+  child : Option String := none
+
+def parse : Config → List String → Except String Config
+  | c, [] => pure c
+  | c, "--list" :: r => parse { c with list := true } r
+  | c, "--only" :: s :: r => parse { c with only := some s } r
+  | c, "--fuzz" :: s :: r => parse { c with fuzz := s.toNat! } r
+  | c, "--seed" :: s :: r => parse { c with seed := s.toNat! } r
+  | c, "--timeout" :: s :: r => parse { c with timeout := s.toNat! } r
+  | c, "--out" :: s :: r => parse { c with out := some s } r
+  | c, "--child" :: s :: r => parse { c with child := some s } r
+  | _, a :: _ => throw s!"unknown argument {a}"
+
+def marker : String := "@@NUMLEANFALSE "
+
+/-- The child: one test, its outcome as one marked line. -/
+def runChild (t : Test) : IO UInt32 := do
+  let o ← try t.run catch e => pure (Outcome.error (toString e))
+  IO.println (marker ++ (o.toJson).compress)
+  (← IO.getStdout).flush
+  return 0
+
+/-- One test in a process of its own. -/
+def runIsolated (c : Config) (t : Test) : IO Outcome := do
+  let child ← IO.Process.spawn {
+    cmd := (← IO.appPath).toString
+    args := #["--child", t.name, "--fuzz", toString c.fuzz, "--seed", toString c.seed]
+    stdout := .piped, stderr := .piped, stdin := .null }
+  let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+  let err ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
+  let mut waited := 0
+  let mut code : Option UInt32 := none
+  while code.isNone && waited < c.timeout * 20 do
+    code ← child.tryWait
+    if code.isNone then
+      IO.sleep 50
+      waited := waited + 1
+  match code with
+  | none =>
+    child.kill
+    discard <| child.wait
+    return .timeout c.timeout
+  | some exit =>
+    let text := match out.get with | .ok s => s | .error _ => ""
+    let errText := match err.get with | .ok s => s | .error _ => ""
+    -- what the run-time code said on `stderr` (a refused launch says so there and goes on)
+    let said := (errText.splitOn "\n").filter fun l => l.startsWith "NumLeanOpenCL" || l.startsWith "KernelLang" || l.startsWith "PANIC"
+    let note := if said.isEmpty then "" else s!" [stderr: {said.eraseDups.take 2}]"
+    match (text.splitOn "\n").find? (·.startsWith marker) with
+    | some l =>
+      match (Json.parse (l.drop marker.length).toString).toOption.bind Outcome.ofJson? with
+      | some (.refuted w) => return .refuted (w ++ note)
+      | some o => return o
+      | none => return .error s!"unreadable outcome: {l}"
+    | none => return .crashed s!"exit code {exit}, no outcome{note}"
+
+def pad (s : String) (n : Nat) : String := s ++ String.ofList (List.replicate (n - s.length) ' ')
+
+def main (args : List String) : IO UInt32 := do
+  let c ← match parse {} args with
+    | .ok c => pure c
+    | .error e => IO.eprintln e; return 2
+  let tests := NumLeanFalse.all c.seed c.fuzz
+  if let some name := c.child then
+    match tests.find? (·.name == name) with
+    | some t => return ← runChild t
+    | none => IO.eprintln s!"no test {name}"; return 2
+  let tests := match c.only with
+    | some s => tests.filter fun (t : Test) => (t.name.splitOn s).length > 1
+    | none => tests
+  if c.list then
+    for t in tests do
+      IO.println s!"{pad t.name 44} layer {t.layer.num}  target {t.target}  breaks {t.breaks.map toString |>.getD "-"}"
+    return 0
+  let envJ ← Report.environment
+  let info ← try NumLean.OpenCL.deviceInfo catch e => pure s!"no OpenCL device: {e}"
+  IO.println info
+  let mut results : Array (Test × Outcome) := #[]
+  let mut lastGroup := ""
+  for t in tests do
+    let group := s!"target {t.target}, refutes {t.breaks.map toString |>.getD "(nothing: not a theorem)"}"
+    if group != lastGroup then
+      IO.println s!"\n{group}"
+      lastGroup := group
+    let o ← runIsolated c t
+    let detail := (o.detail.splitOn "\n").headD ""
+    IO.println s!"  {pad o.tag 8} L{t.layer.num} {pad t.name 40} {detail.take 230}{if t.assumes.isSome && o matches .refuted _ then "  (assumes: " ++ t.assumes.get! ++ ")" else ""}"
+    (← IO.getStdout).flush
+    results := results.push (t, o)
+  -- the summary, by layer
+  IO.println ""
+  for l in [Layer.plumbing, .exactCore, .claimed, .lawful, .unspecified] do
+    let rs := results.filter (·.1.layer == l)
+    unless rs.isEmpty do
+      let count (p : Outcome → Bool) := (rs.filter fun r => p r.2).size
+      IO.println s!"layer {l.num} ({l.name}): {count (· matches .holds _)} hold, {count (· matches .refuted _)} refuted, \
+        {count (· matches .timeout _)} timed out, {count (· matches .crashed _)} crashed, \
+        {count (fun o => o matches .skipped _ || o matches .error _)} skipped or in error"
+  let file := match c.out with
+    | some f => f
+    | none => s!"results/{Report.slug (Report.deviceLine info)}.json"
+  unless file == "-" do
+    let j := Json.mkObj [
+      ("format", 1),
+      ("arguments", Json.mkObj [("seed", c.seed), ("fuzz", c.fuzz), ("timeout", c.timeout), ("only", c.only.getD "")]),
+      ("environment", envJ),
+      ("tests", Json.arr (results.map fun (t, o) => Json.mkObj [
+        ("name", t.name), ("target", toString t.target), ("breaks", t.breaks.map toString |>.getD ""),
+        ("layer", t.layer.num), ("layer_name", t.layer.name), ("doc", t.doc),
+        ("assumes", t.assumes.getD ""), ("outcome", o.tag.toLower), ("detail", o.detail)]))]
+    if let some dir := (System.FilePath.mk file).parent then IO.FS.createDirAll dir
+    IO.FS.writeFile file (j.pretty ++ "\n")
+    IO.println s!"\nwritten: {file}"
+  return 0
