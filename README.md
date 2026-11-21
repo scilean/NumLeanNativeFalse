@@ -37,6 +37,12 @@ compilers, the compile flags, the revisions of all packages).
 `NUMLEAN_OPENCL_FMA`, or another driver on the same device, give the file a name that says so
 (`--out results/<name>.json`). Do not edit the file by hand.
 
+## The overview
+
+`python3 scripts/site.py` writes `_site/index.html`: one page, with one column per file in `results/` and one row
+per test, grouped by target. The workflow `.github/workflows/site.yml` rebuilds and publishes it with GitHub
+Pages on every push to `main` that changes a result (set the repository's Pages source to "GitHub Actions").
+
 ## How the tests are grouped
 
 One module per **target** under `NumLeanFalse/`: the declaration whose run-time body is run. A test names the
