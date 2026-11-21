@@ -20,7 +20,7 @@ A test names
 * its **layer**: how much of the device the claim under test needs (`Layer`).
 -/
 
-namespace NumLeanFalse
+namespace NumLeanNativeFalse
 
 open Lean Elab Term Meta
 
@@ -242,4 +242,4 @@ def Outcome.all (os : List (String × Outcome)) : Outcome :=
     | some (n, o) => .error s!"{n}: {o.detail}"
     | none => .holds s!"{os.length} cases"
 
-end NumLeanFalse
+end NumLeanNativeFalse

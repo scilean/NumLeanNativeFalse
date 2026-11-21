@@ -1,4 +1,4 @@
-import NumLeanFalse.Kernel.RunCL32
+import NumLeanNativeFalse.Kernel.RunCL32
 
 /-!
 # Entry points: the operations of the device scalar `CLFloat32` (NumLeanOpenCL)
@@ -12,7 +12,7 @@ The operands are elements of a device tensor, so that they are on the device (an
 scalars is computed on the host, where the theorem is trivially what runs).
 -/
 
-namespace NumLeanFalse.Scalar32
+namespace NumLeanNativeFalse.Scalar32
 
 open KernelLang NumLean
 
@@ -93,4 +93,4 @@ def tests : List Test :=
       "`atan` of a device scalar, read back, against `atan` of the host (the C library's)."
       (unary (CLFloat32.atan) (Float32.atan)) ]
 
-end NumLeanFalse.Scalar32
+end NumLeanNativeFalse.Scalar32

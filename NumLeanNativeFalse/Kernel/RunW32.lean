@@ -1,4 +1,4 @@
-import NumLeanFalse.Util
+import NumLeanNativeFalse.Util
 
 /-!
 # Target: `KernelLang.runW32`, which is `WKernel.run` on device tensors of `CL Float32`
@@ -10,7 +10,7 @@ import NumLeanFalse.Util
 * **Theorem a difference refutes**: `WKernelOps.run_eq` at `CL Float32`, which holds by `rfl`.
 -/
 
-namespace NumLeanFalse.RunW32
+namespace NumLeanNativeFalse.RunW32
 
 open KernelLang NumLean
 
@@ -70,4 +70,4 @@ def tests : List Test :=
        output, the printed kernel takes two."
       (copyBy true) (assumes := some "the independence of the launch (four stores to four places; not proved here)") ]
 
-end NumLeanFalse.RunW32
+end NumLeanNativeFalse.RunW32

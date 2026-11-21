@@ -1,15 +1,15 @@
-import NumLeanFalse
-import NumLeanFalse.Report
+import NumLeanNativeFalse
+import NumLeanNativeFalse.Report
 
 /-!
-# The runner: `lake exe numleanfalse`
+# The runner: `lake exe nativefalse`
 
 Every test runs in a process of its own with a time limit: a test may hang, or die of what it provokes (a read
 outside a buffer), and the others must still report. The parent prints the outcomes grouped by target and by the
 theorem a difference refutes, and writes a result file.
 
 ```
-lake exe numleanfalse                 all tests, results/<device>.json
+lake exe nativefalse                 all tests, results/<device>.json
   --list                              the tests, not run
   --inventory                         inventory.json: every trusted declaration of the libraries, and its tests
   --only <text>                       the tests whose name contains <text>
@@ -20,7 +20,7 @@ lake exe numleanfalse                 all tests, results/<device>.json
 ```
 -/
 
-open NumLeanFalse Lean
+open NumLeanNativeFalse Lean
 
 structure Config where
   list : Bool := false
@@ -93,7 +93,7 @@ def main (args : List String) : IO UInt32 := do
   let c ← match parse {} args with
     | .ok c => pure c
     | .error e => IO.eprintln e; return 2
-  let tests := NumLeanFalse.all c.seed c.fuzz
+  let tests := NumLeanNativeFalse.all c.seed c.fuzz
   if let some name := c.child then
     match tests.find? (·.name == name) with
     | some t => return ← runChild t
@@ -103,13 +103,13 @@ def main (args : List String) : IO UInt32 := do
     | none => tests
   if c.inventory then
     -- the trusted declarations of the libraries, and how many tests target each: `inventory.json`
-    let all := NumLeanFalse.all c.seed c.fuzz
-    let j := Json.arr (NumLeanFalse.inventory.map fun (n, kind, mod) => Json.mkObj [
+    let all := NumLeanNativeFalse.all c.seed c.fuzz
+    let j := Json.arr (NumLeanNativeFalse.inventory.map fun (n, kind, mod) => Json.mkObj [
       ("name", toString n), ("kind", kind), ("module", toString mod),
       ("tests", (all.filter fun (t : Test) => t.gap.decls.any (·.name == n) || t.target.name == n).length)])
     IO.FS.writeFile "inventory.json" (j.pretty ++ "\n")
-    let covered := (NumLeanFalse.inventory.filter fun (n, _, _) => all.any fun (t : Test) => t.gap.decls.any (·.name == n) || t.target.name == n).size
-    IO.println s!"{NumLeanFalse.inventory.size} trusted declarations, {covered} with a test: inventory.json"
+    let covered := (NumLeanNativeFalse.inventory.filter fun (n, _, _) => all.any fun (t : Test) => t.gap.decls.any (·.name == n) || t.target.name == n).size
+    IO.println s!"{NumLeanNativeFalse.inventory.size} trusted declarations, {covered} with a test: inventory.json"
     return 0
   if c.list then
     for t in tests do
@@ -118,6 +118,7 @@ def main (args : List String) : IO UInt32 := do
   let envJ ← Report.environment
   let info ← try NumLean.OpenCL.deviceInfo catch e => pure s!"no OpenCL device: {e}"
   IO.println info
+  IO.println "\n\"native ⊢ False\": the compiled code differs from its specification, so a proof by native_decide over it can prove False.\nLean's kernel and proofs that do not trust compiled code are not affected."
   let mut results : Array (Test × Outcome) := #[]
   let mut lastGroup := ""
   for t in tests do
@@ -127,7 +128,7 @@ def main (args : List String) : IO UInt32 := do
       lastGroup := group
     let o ← runIsolated c t
     let detail := (o.detail.splitOn "\n").headD ""
-    IO.println s!"  {pad o.tag 8} L{t.layer.num} {pad t.name 40} {detail.take 230}{if t.assumes.isSome && o matches .refuted _ then "  (assumes: " ++ t.assumes.get! ++ ")" else ""}"
+    IO.println s!"  {pad (if o matches .refuted _ then "native ⊢ False" else o.tag) 14} L{t.layer.num} {pad t.name 40} {detail.take 230}{if t.assumes.isSome && o matches .refuted _ then "  (assumes: " ++ t.assumes.get! ++ ")" else ""}"
     (← IO.getStdout).flush
     results := results.push (t, o)
   -- the summary, by layer
@@ -136,7 +137,7 @@ def main (args : List String) : IO UInt32 := do
     let rs := results.filter (·.1.layer == l)
     unless rs.isEmpty do
       let count (p : Outcome → Bool) := (rs.filter fun r => p r.2).size
-      IO.println s!"layer {l.num} ({l.name}): {count (· matches .holds _)} hold, {count (· matches .refuted _)} refuted, \
+      IO.println s!"layer {l.num} ({l.name}): {count (· matches .holds _)} hold, {count (· matches .refuted _)} native ⊢ False, \
         {count (· matches .timeout _)} timed out, {count (· matches .crashed _)} crashed, \
         {count (fun o => o matches .skipped _ || o matches .error _)} skipped or in error"
   let file := match c.out with

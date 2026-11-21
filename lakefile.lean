@@ -1,11 +1,11 @@
 import Lake
 open System Lake DSL
 
-package NumLeanFalse where
+package NumLeanNativeFalse where
   version := v!"0.1.0"
   leanOptions := #[⟨`backward.do.legacy, false⟩]
   -- as NumLean, NumLeanOpenCL and NumLeanKernel: `fma` inline, and never a fused `a * b + c` in compiled Lean code.
-  -- A result file records these flags (`NumLeanFalse.Report.compileFlags`): keep the two in step.
+  -- A result file records these flags (`NumLeanNativeFalse.Report.compileFlags`): keep the two in step.
   moreLeancArgs := #["-mfma", "-ffp-contract=off"]
 
 -- NumLeanKernel brings NumLeanOpenCL and NumLean at the commits it pins (`lean-toolchain` here must be theirs).
@@ -20,11 +20,11 @@ def nativeLinkArgs : Array String :=
 
 /-- The tests: one module per targeted declaration. -/
 @[default_target]
-lean_lib NumLeanFalse where
+lean_lib NumLeanNativeFalse where
 
-/-- The runner: `lake exe numleanfalse`. It needs no OpenCL device to build. -/
+/-- The runner: `lake exe nativefalse`. It needs no OpenCL device to build. -/
 @[default_target]
-lean_exe numleanfalse where
+lean_exe nativefalse where
   root := `Main
   moreLinkArgs := nativeLinkArgs
 

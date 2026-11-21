@@ -1,25 +1,29 @@
-# NumLeanFalse
+# NumLeanNativeFalse
 
-Attempts to prove `False` from the trusted run-time code of NumLean, NumLeanOpenCL and NumLeanKernel, on your
+Where the compiled code of NumLean, NumLeanOpenCL and NumLeanKernel differs from what its theorems say, on your
 hardware.
 
-A definition with `@[implemented_by]` or `@[extern]` has two bodies. The logical one is what the theorems are
-about. The one that runs is C, OpenCL or unsafe Lean, and Lean does not check it against the logical one. When
-the two disagree on some input, a theorem that holds by `rfl` is false of what runs, and `native_decide` turns the
-disagreement into a proof of `False`.
+**Lean's kernel is not affected, and neither is any proof it checks on its own.** "Native" is the point of the
+name: a definition with `@[implemented_by]` or `@[extern]` has a logical body, which the theorems are about, and a
+compiled one, which is C, OpenCL or unsafe Lean and which Lean does not check against the first. Where the two
+disagree on some input,
 
-Whether they disagree depends on the device, its driver, the compiler and the C library. This repository is a set
-of tests that look for disagreements, and a collection of what they found on the machines people ran them on.
+* a program computes something its theorems do not describe, and
+* a proof that trusts compiled code, by `native_decide`, can prove `False` (`Certified/` has such proofs). Their
+  axioms show it: each depends on the axiom its `native_decide` adds.
+
+Whether the two disagree depends on the device, its driver, the compiler and the C library. This repository is a
+set of tests that look for disagreements, and a collection of what they found on the machines people ran them on.
 
 ## Run it
 
 ```
-lake exe numleanfalse                 all tests on the selected OpenCL device
-lake exe numleanfalse --list          the tests, with target, theorem and layer
-lake exe numleanfalse --only div      the tests whose name contains "div"
-lake exe numleanfalse --fuzz 2000 --seed 5000     more random kernels, from another seed
-lake exe numleanfalse --timeout 300   seconds per test (default 120)
-lake exe numleanfalse --inventory     inventory.json: what Lean's attributes show as trusted, and what has a test
+lake exe nativefalse                 all tests on the selected OpenCL device
+lake exe nativefalse --list          the tests, with target, theorem and layer
+lake exe nativefalse --only div      the tests whose name contains "div"
+lake exe nativefalse --fuzz 2000 --seed 5000     more random kernels, from another seed
+lake exe nativefalse --timeout 300   seconds per test (default 120)
+lake exe nativefalse --inventory     inventory.json: what Lean's attributes show as trusted, and what has a test
 ```
 
 The device is NumLeanOpenCL's: the first GPU, or the one named by `NUMLEAN_OPENCL_DEVICE` (a part of a line of
@@ -47,7 +51,7 @@ Pages on every push to `main` that changes a result (set the repository's Pages 
 
 ## Gaps, tests and entry points
 
-A **gap** is something believed and not proved (`NumLeanFalse/Gaps.lean`). It is not one declaration: "the printed
+A **gap** is something believed and not proved (`NumLeanNativeFalse/Gaps.lean`). It is not one declaration: "the printed
 kernel computes the semantics" involves a printer, the launch that runs its output and the theorem that says the
 two agree. A gap has a claim, a kind (`attached code`, `printed code`, `believed data`, `error handling`, `model
 of the device`, `analysis`), and the declarations involved, each with how it is trusted:
@@ -59,7 +63,7 @@ of the device`, `analysis`), and the declarations involved, each with how it is 
 
 A **test** attacks one gap. It also says the declaration it goes in through, the **theorem** a difference refutes
 (`theorem% t`), its layer, and where it is written (`here%`), so the overview links to all of them. The modules
-under `NumLeanFalse/Kernel/` are by entry point:
+under `NumLeanNativeFalse/Kernel/` are by entry point:
 
 | Module | Entry point | Run-time body | Theorem a difference refutes |
 |---|---|---|---|
@@ -90,7 +94,7 @@ to change. Which layers the model should promise is the question this collection
 
 ## Outcomes
 
-`holds`: no difference on the inputs tried. `REFUTED`: a difference, with the first entries that differ.
+`holds`: no difference on the inputs tried. `native ⊢ False` (`refuted` in a result file): a difference, with the first entries that differ.
 `TIMEOUT`, `CRASHED`: the test's process did not answer, or died. A test may say that it **assumes** a hypothesis
 of the launch without proving it; its refutation is then not yet a proof of `False`.
 
@@ -127,8 +131,8 @@ On an NVIDIA RTX 5070 Ti and on PoCL (see `results/`):
 
 ## Add a test
 
-Put it in the module of its entry point (or add a module and list it in `NumLeanFalse.lean`), and name the gap it
-attacks; a new gap goes into `NumLeanFalse/Gaps.lean` with every declaration it involves:
+Put it in the module of its entry point (or add a module and list it in `NumLeanNativeFalse.lean`), and name the gap it
+attacks; a new gap goes into `NumLeanNativeFalse/Gaps.lean` with every declaration it involves:
 
 ```lean
 mk here% "name" .plumbing Gaps.printedKernel "One sentence: what runs, and against what." do

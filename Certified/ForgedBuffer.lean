@@ -1,4 +1,4 @@
-import NumLeanFalse
+import NumLeanNativeFalse
 
 /-!
 # `False`, from an integer buffer whose elements and storage disagree
@@ -15,7 +15,7 @@ on the one axiom that its `native_decide` adds (`#print axioms` below).
 
 namespace Certified
 
-open KernelLang NumLean NumLeanFalse
+open KernelLang NumLean NumLeanNativeFalse
 
 /-- What is observed of a device tensor: the bits of its entries. -/
 def obsForged {n : Nat} (x : (CL Float32)^[n]) : List UInt32 :=

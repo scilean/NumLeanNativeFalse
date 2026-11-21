@@ -15,8 +15,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Where the sources are: the root name of a module, its repository, and the package whose revision a run records.
 REPOS = {
-    "NumLeanFalse": ("https://github.com/scilean/NumLeanFalse", None),
-    "Certified": ("https://github.com/scilean/NumLeanFalse", None),
+    "NumLeanNativeFalse": ("https://github.com/scilean/NumLeanNativeFalse", None),
+    "Certified": ("https://github.com/scilean/NumLeanNativeFalse", None),
     "NumLeanKernel": ("https://github.com/scilean/NumLeanKernel", "NumLeanKernel"),
     "NumLeanKernelOpenCL": ("https://github.com/scilean/NumLeanKernel", "NumLeanKernel"),
     "NumLeanOpenCL": ("https://github.com/scilean/NumLeanOpenCL", "NumLeanOpenCL"),
@@ -87,8 +87,8 @@ def load():
             "leanc": build.get("leanc", "").split(" (")[0],
             "lean": build.get("lean", ""),
             "flags": build.get("flags", ""),
-            "rev": build.get("NumLeanFalse", "")[:8],
-            "modified": bool(build.get("NumLeanFalse_modified", False)),
+            "rev": build.get("NumLeanNativeFalse", "")[:8],
+            "modified": bool(build.get("NumLeanNativeFalse_modified", False)),
             "kernel": pk.get("NumLeanKernel", "")[:8],
             "opencl": pk.get("NumLeanOpenCL", "")[:8],
             "numlean": pk.get("NumLean", "")[:8],
@@ -108,7 +108,7 @@ def load():
                     "target": t.get("target", ""), "kind": t.get("target_kind", ""), "breaks": t.get("breaks", ""),
                     "body": t.get("runtime_body", ""),
                     "src": src,
-                    "src_url": f"{REPOS['NumLeanFalse'][0]}/blob/main/{sfile}" + (f"#L{sline}" if sline else "") if src else "",
+                    "src_url": f"{REPOS['NumLeanNativeFalse'][0]}/blob/main/{sfile}" + (f"#L{sline}" if sline else "") if src else "",
                     "target_url": module_link(t.get("target_module", ""), t.get("target_line", 0), revs),
                     "body_url": module_link(t.get("runtime_body_module", ""), t.get("runtime_body_line", 0), revs),
                 })
@@ -128,10 +128,10 @@ def load():
                 c[1] += 1 if x.get("tests", 0) else 0
             inventory = [{"lib": k[0], "kind": k[1], "n": v[0], "tested": v[1]} for k, v in sorted(counts.items())]
     return {"runs": runs, "tests": tests, "cells": cells, "inventory": inventory, "gaps": gaps,
-            "results_url": f"{REPOS['NumLeanFalse'][0]}/blob/main/results/"}
+            "results_url": f"{REPOS['NumLeanNativeFalse'][0]}/blob/main/results/"}
 
 
-PAGE = r"""<title>NumLeanFalse</title>
+PAGE = r"""<title>NumLeanNativeFalse</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
@@ -272,9 +272,12 @@ footer code { color: var(--fg); }
 
 <div class="wrap">
   <header>
-    <h1>NumLean<span class="turn">False</span></h1>
-    <p class="lede">Attempts to prove <code>False</code> from the trusted run-time code of NumLean, on real hardware.
+    <h1>NumLean<span class="turn">NativeFalse</span></h1>
+    <p class="lede">Where the compiled code of NumLean differs from what its theorems say, machine by machine.
       A row is a test, a column is a machine.</p>
+    <p class="lede"><b>Lean's kernel is not affected.</b> A <span class="pill refuted">native ⊢ False</span> means that a proof
+      which trusts this compiled code, through <code>native_decide</code>, can prove <code>False</code>, and that a program
+      computes something its theorems do not describe. Proofs checked by the kernel alone stand.</p>
     <div class="facts" id="facts"></div>
   </header>
 
@@ -334,11 +337,9 @@ footer code { color: var(--fg); }
   </div>
 
   <footer>
-    Add your machine: run <code>lake exe numleanfalse</code> and open a pull request with the file it writes under
-    <code>results/</code>. All NaNs count as one value. <span class="pill refuted">⊢ False</span> means the run-time code
-    disagreed with its specification there: the theorem named for the test is false of what runs, and
-    <code>native_decide</code> proves <code>False</code> from it. An outlined <span class="pill refuted soft">⊢ False</span>
-    is the same thing in layer 4, where nobody expected agreement.
+    Add your machine: run <code>lake exe nativefalse</code> and open a pull request with the file it writes under
+    <code>results/</code>. All NaNs count as one value. An outlined <span class="pill refuted soft">native ⊢ False</span>
+    is a refutation in layer 4, where nobody expected agreement.
   </footer>
 </div>
 <div id="tip" hidden></div>
@@ -347,7 +348,7 @@ footer code { color: var(--fg); }
 const DATA = /*DATA*/;
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const WORD = { holds: "holds", refuted: "⊢ False", timeout: "timeout", crashed: "crashed", error: "error", skipped: "skipped" };
+const WORD = { holds: "holds", refuted: "native ⊢ False", timeout: "timeout", crashed: "crashed", error: "error", skipped: "skipped" };
 const ORDER = ["refuted", "timeout", "crashed", "error", "holds", "skipped"];
 const outcome = (t, r) => { const c = (DATA.cells[t.name] || {})[r.id]; return c ? c[0] : ""; };
 const detailOf = (t, r) => { const c = (DATA.cells[t.name] || {})[r.id]; return c ? c[1] : ""; };
@@ -450,7 +451,7 @@ function drawRuns() {
     };
     tr.append(c0, dev, el("td", "m", r.driver || "–"), el("td", null, r.cpu || "–"), el("td", "m", r.libc || "–"), el("td", "m", r.lean || "–"),
       el("td", "m", r.kernel || "–"), el("td", "m", day(r) || "–"), tally([0]), tally([1, 2]), tally([3, 4]));
-    tr.title = ["system " + r.system, "cc " + r.cc, "leanc " + r.leanc, "flags " + r.flags, "NumLeanFalse " + r.rev + (r.modified ? " (modified)" : ""),
+    tr.title = ["system " + r.system, "cc " + r.cc, "leanc " + r.leanc, "flags " + r.flags, "NumLeanNativeFalse " + r.rev + (r.modified ? " (modified)" : ""),
       "NumLeanOpenCL " + r.opencl, "NumLean " + r.numlean, "largest work-group " + r.maxgroup, "correct / and sqrt: " + r.divsqrt,
       "random kernels " + r.fuzz + " from seed " + r.seed].join("\n");
     tbody.append(tr);
@@ -490,7 +491,7 @@ function distribution(t, rs) {
   const d = el("div", "dist"); const bar = el("div", "bar");
   for (const k of ["refuted", "other", "holds", "none"]) if (n[k]) { const i = el("i", k); i.style.flex = n[k]; bar.append(i); }
   const ran = rs.length - n.none;
-  d.append(bar, el("span", null, n.refuted ? n.refuted + "/" + ran + " ⊢ False" : n.other ? n.other + "/" + ran + " no answer" : ran ? "holds on " + ran : "not run"));
+  d.append(bar, el("span", null, n.refuted ? n.refuted + "/" + ran + " native ⊢ False" : n.other ? n.other + "/" + ran + " no answer" : ran ? "holds on " + ran : "not run"));
   d.title = n.refuted + " refuted, " + n.holds + " hold, " + n.other + " timed out or crashed, " + n.none + " not run, of " + rs.length + " runs shown";
   return d;
 }

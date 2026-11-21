@@ -1,4 +1,4 @@
-import NumLeanFalse.Basic
+import NumLeanNativeFalse.Basic
 
 /-!
 # The gaps
@@ -7,7 +7,7 @@ What NumLean, NumLeanOpenCL and NumLeanKernel believe without a proof, one `Gap`
 A new gap goes here, with every declaration it involves.
 -/
 
-namespace NumLeanFalse.Gaps
+namespace NumLeanNativeFalse.Gaps
 
 /-- The per-element kernel that is launched is the text of a printer. -/
 def printedKernel : Gap where
@@ -92,4 +92,4 @@ def deviceScalar : Gap where
   decls := [trusted% NumLean.CLFloat32 "logically the host scalar",
     target% NumLean.CLFloat32.add, target% NumLean.CLFloat32.sub, target% NumLean.CLFloat32.mul, target% NumLean.CLFloat32.div, target% NumLean.CLFloat32.neg, target% NumLean.CLFloat32.abs, target% NumLean.CLFloat32.sqrt, target% NumLean.CLFloat32.exp, target% NumLean.CLFloat32.log, target% NumLean.CLFloat32.sin, target% NumLean.CLFloat32.cos, target% NumLean.CLFloat32.tan, target% NumLean.CLFloat32.sinh, target% NumLean.CLFloat32.cosh, target% NumLean.CLFloat32.tanh, target% NumLean.CLFloat32.asin, target% NumLean.CLFloat32.acos, target% NumLean.CLFloat32.atan]
 
-end NumLeanFalse.Gaps
+end NumLeanNativeFalse.Gaps

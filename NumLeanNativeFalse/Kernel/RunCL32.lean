@@ -1,4 +1,4 @@
-import NumLeanFalse.Gen
+import NumLeanNativeFalse.Gen
 
 /-!
 # Target: `KernelLang.runCL32`, which is `Kernel.run` on device tensors of `CL Float32`
@@ -12,9 +12,9 @@ import NumLeanFalse.Gen
 Unless a test says otherwise it compares the device with `Kernel.run` on host tensors (`hostVsDevice`).
 -/
 
-namespace NumLeanFalse.RunCL32
+namespace NumLeanNativeFalse.RunCL32
 
-open KernelLang NumLean NumLeanFalse.Gen
+open KernelLang NumLean NumLeanNativeFalse.Gen
 
 def mk (loc name : String) (layer : Layer) (gap : Gap) (doc : String) (run : IO Outcome) (assumes : Option String := none) : Test :=
   { name := s!"runCL32/{name}", target := target% KernelLang.runCL32,
@@ -300,4 +300,4 @@ def tests (seed fuzz : Nat) : List Test :=
     mk here% "sin" .unspecified Gaps.printedKernel "`sin x` in the printed kernel against the same operation of the device scalar, on 2048 floats of every kind." (binary sinK rfl),
     mk here% "cos" .unspecified Gaps.printedKernel "`cos x` in the printed kernel against the same operation of the device scalar, on 2048 floats of every kind." (binary cosK rfl) ]
 
-end NumLeanFalse.RunCL32
+end NumLeanNativeFalse.RunCL32

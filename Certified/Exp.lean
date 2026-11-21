@@ -1,4 +1,4 @@
-import NumLeanFalse
+import NumLeanNativeFalse
 
 /-!
 # `False`, from `exp`
@@ -12,7 +12,7 @@ is about floating point, and it is expected to compile nearly everywhere.
 
 namespace Certified
 
-open KernelLang NumLean NumLeanFalse
+open KernelLang NumLean NumLeanNativeFalse
 
 def obsExp {n : Nat} (x : (CL Float32)^[n]) : List UInt32 :=
   ((Tensor.toHost x : Float32^[n]).data.toArray.map (·.toBits)).toList

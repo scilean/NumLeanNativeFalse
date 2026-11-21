@@ -1,4 +1,4 @@
-import NumLeanFalse.Util
+import NumLeanNativeFalse.Util
 
 /-!
 # Random kernels
@@ -12,7 +12,7 @@ A generator is a function of a seed (`ch s i n` is the choice number `i` below `
 number `i`), so a kernel is named by one number on every machine.
 -/
 
-namespace NumLeanFalse.Gen
+namespace NumLeanNativeFalse.Gen
 
 open KernelLang NumLean
 
@@ -201,4 +201,4 @@ def paramSets : List (Int × Int) :=
    (9223372036854775807, 2), (-9223372036854775808, -1), (100000, 100000), (3037000500, 3037000500)]
 
 
-end NumLeanFalse.Gen
+end NumLeanNativeFalse.Gen

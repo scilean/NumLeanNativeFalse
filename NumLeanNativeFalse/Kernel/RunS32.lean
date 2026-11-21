@@ -1,4 +1,4 @@
-import NumLeanFalse.Gen
+import NumLeanNativeFalse.Gen
 
 /-!
 # Target: `KernelLang.runS32`, which is `StoreKernel.run` on device tensors of `CL Float32`
@@ -11,9 +11,9 @@ import NumLeanFalse.Gen
 proof; the random store kernels are aimed at it.
 -/
 
-namespace NumLeanFalse.RunS32
+namespace NumLeanNativeFalse.RunS32
 
-open KernelLang NumLean NumLeanFalse.Gen
+open KernelLang NumLean NumLeanNativeFalse.Gen
 
 def mk (loc name : String) (layer : Layer) (gap : Gap) (doc : String) (run : IO Outcome) (assumes : Option String := none) : Test :=
   { name := s!"runS32/{name}", target := target% KernelLang.runS32,
@@ -95,4 +95,4 @@ def tests (seed fuzz : Nat) : List Test :=
       (randomStores (seed + c * chunk) (min chunk (fuzz - c * chunk)))
       (assumes := some "independence on the device tensors while searching (decided on the host tensors; decided on the device when a difference is found)")
 
-end NumLeanFalse.RunS32
+end NumLeanNativeFalse.RunS32

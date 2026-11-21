@@ -1,4 +1,4 @@
-import NumLeanFalse.Basic
+import NumLeanNativeFalse.Basic
 
 /-!
 # What a result file says about the machine
@@ -7,7 +7,7 @@ A result is about one combination of device, driver, compiler, C library and com
 collects what identifies it; a field that cannot be found is the empty string.
 -/
 
-namespace NumLeanFalse.Report
+namespace NumLeanNativeFalse.Report
 
 open Lean
 
@@ -69,8 +69,8 @@ def environment : IO Json := do
       ("cc", ← firstLine "cc" #["--version"]),
       ("LEAN_CC", ← env "LEAN_CC"),
       ("flags", compileFlags),
-      ("NumLeanFalse", ← firstLine "git" #["rev-parse", "HEAD"]),
-      ("NumLeanFalse_modified", Json.bool !dirty.isEmpty),
+      ("NumLeanNativeFalse", ← firstLine "git" #["rev-parse", "HEAD"]),
+      ("NumLeanNativeFalse_modified", Json.bool !dirty.isEmpty),
       ("packages", Json.mkObj (← packageRevs))])]
 
 /-- The platform, the device and the OpenCL version of `deviceInfo`, on one line. -/
@@ -91,4 +91,4 @@ def slug (s : String) : String :=
   let trimmed := ((squeeze cs).dropWhile (· == '-')).reverse.dropWhile (· == '-')
   String.ofList trimmed.reverse
 
-end NumLeanFalse.Report
+end NumLeanNativeFalse.Report

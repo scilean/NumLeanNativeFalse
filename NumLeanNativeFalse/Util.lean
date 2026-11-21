@@ -1,8 +1,8 @@
-import NumLeanFalse.Gaps
+import NumLeanNativeFalse.Gaps
 
 /-! # Data for the tests: buffers, transfers, a launch on the host and on the device -/
 
-namespace NumLeanFalse
+namespace NumLeanNativeFalse
 
 open KernelLang NumLean
 
@@ -58,4 +58,4 @@ def vec3s (m : Nat) : AnyBuf Float32 (.vec 3) :=
 def dev32 {m : Nat} (x : Float32^[m]) : (CL Float32)^[m] := Tensor.ofHost x
 def arr32 {m : Nat} (x : (CL Float32)^[m]) : Array Float32 := (Tensor.toHost x : Float32^[m]).data.toArray
 
-end NumLeanFalse
+end NumLeanNativeFalse

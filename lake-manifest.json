@@ -147,7 +147,7 @@
    "configFile": "lakefile.toml"
   }
  ],
- "name": "NumLeanFalse",
+ "name": "NumLeanNativeFalse",
  "lakeDir": ".lake",
  "fixedToolchain": false
 }
