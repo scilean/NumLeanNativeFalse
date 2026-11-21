@@ -16,4 +16,7 @@ namespace NumLeanFalse
 def all (seed fuzz : Nat) : List Test :=
   RunCL32.tests seed fuzz ++ RunS32.tests seed fuzz ++ RunW32.tests
 
+/-- What Lean's attributes show as trusted in the libraries under test. -/
+def inventory : Array Trusted := inventory% NumLean NumLeanOpenCL NumLeanKernel NumLeanKernelOpenCL
+
 end NumLeanFalse

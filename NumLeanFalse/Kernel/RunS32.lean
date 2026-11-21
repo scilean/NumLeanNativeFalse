@@ -15,9 +15,9 @@ namespace NumLeanFalse.RunS32
 
 open KernelLang NumLean NumLeanFalse.Gen
 
-def mk (name : String) (layer : Layer) (doc : String) (run : IO Outcome) (assumes : Option String := none) : Test :=
+def mk (loc name : String) (layer : Layer) (exploits doc : String) (run : IO Outcome) (assumes : Option String := none) : Test :=
   { name := s!"runS32/{name}", target := target% KernelLang.runS32,
-    breaks := some (theorem% KernelLang.StoreKernelOps.run_eq), layer, doc, assumes, run }
+    breaks := some (theorem% KernelLang.StoreKernelOps.run_eq), layer, exploits, doc, assumes, run, loc }
 
 /-- The kernel's own signature: with the slot and the destination in front, the signature of the bodies is `FS`. -/
 abbrev SS : Sig := { params := [.bool], bufs := [.real, .int, .real] }
@@ -90,7 +90,7 @@ def randomStores (seed0 count : Nat) : IO Outcome := do
 def tests (seed fuzz : Nat) : List Test :=
   let chunk := 50
   (List.range ((fuzz + chunk - 1) / chunk)).map fun c =>
-    mk s!"random-stores/{seed + c * chunk}" .plumbing
+    mk here% s!"random-stores/{seed + c * chunk}" .plumbing "the integer analysis of store kernels has no soundness proof"
       s!"{min chunk (fuzz - c * chunk)} random float-free store kernels from seed {seed + c * chunk}, each at 2 parameter sets."
       (randomStores (seed + c * chunk) (min chunk (fuzz - c * chunk)))
       (assumes := some "independence on the device tensors while searching (decided on the host tensors; decided on the device when a difference is found)")

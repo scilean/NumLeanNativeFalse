@@ -16,9 +16,9 @@ namespace NumLeanFalse.RunCL32
 
 open KernelLang NumLean NumLeanFalse.Gen
 
-def mk (name : String) (layer : Layer) (doc : String) (run : IO Outcome) (assumes : Option String := none) : Test :=
+def mk (loc name : String) (layer : Layer) (exploits doc : String) (run : IO Outcome) (assumes : Option String := none) : Test :=
   { name := s!"runCL32/{name}", target := target% KernelLang.runCL32,
-    breaks := some (theorem% KernelLang.KernelOps.run_eq), layer, doc, assumes, run }
+    breaks := some (theorem% KernelLang.KernelOps.run_eq), layer, exploits, doc, assumes, run, loc }
 
 /-! ## Layer 0: no floating-point arithmetic -/
 
@@ -252,43 +252,43 @@ def binary (k : Kernel .real) (h : k.sig = { params := [], bufs := [.real, .real
 
 def tests (seed fuzz : Nat) : List Test :=
   let chunk := 50
-  [ mk "copy" .plumbing "A copy of a buffer: the control." (hostVsDevice copyK () (v32 (marks 1000), ()) 1000),
-    mk "integers" .plumbing
+  [ mk here% "copy" .plumbing "nothing known: a probe of the printer and the launch" "A copy of a buffer: the control." (hostVsDevice copyK () (v32 (marks 1000), ()) 1000),
+    mk here% "integers" .plumbing "the printer's integer arithmetic, loops, sharing and small arrays"
       "Kernels of integer arithmetic at the edges of the machine integers, loops with mutated bounds, shared \
        subexpressions around an assignment, small arrays at computed positions, empty buffers."
       integers,
-    mk "many-arguments" .plumbing
+    mk here% "many-arguments" .plumbing "a refused launch returns its buffers and the program goes on"
       "A copy with 62 unused `int` parameters: the launch has 66 arguments and NumLeanOpenCL takes 64. A refused \
        launch must not return a value."
       (hostVsDevice manyParams zeros62 (v32 (marks 16), ()) 16),
-    mk "forged-int-buffer/contents" .plumbing
+    mk here% "forged-int-buffer/contents" .plumbing "AnyBuf.ints does not relate its elements to its storage"
       "`AnyBuf.ints` with the elements `fun _ => 1` and a storage of zeros (every proof it asks for is about the \
        elements): `run` against `evalTensor`, both on device tensors."
       (forgedRun 4 (forged (CL Float32))),
-    mk "forged-int-buffer/size" .plumbing
+    mk here% "forged-int-buffer/size" .plumbing "AnyBuf.ints does not relate its elements to its storage"
       "`AnyBuf.ints` with a storage of one element under a claimed size of 1000: the device reads outside its \
        buffer."
       (forgedRun 1000 (forgedSize (CL Float32))),
-    mk "literals-beyond-float-range" .plumbing
+    mk here% "literals-beyond-float-range" .plumbing "the printing of real literals"
       "`min`/`max` with literals whose value at `Float32` is infinite or zero: the printed literal must be that value."
       (do
         let x := v32 (marks 16)
         return Outcome.all [("1e39", ← hostVsDevice hugeSci () (x, ()) 16), ("10^42", ← hostVsDevice hugeNat () (x, ()) 16),
           ("-1e39", ← hostVsDevice negHuge () (x, ()) 16), ("1e-60", ← hostVsDevice tiny () (x, ()) 16)]) ] ++
   ((List.range ((fuzz + chunk - 1) / chunk)).map fun c =>
-    mk s!"random-kernels/{seed + c * chunk}" .plumbing
+    mk here% s!"random-kernels/{seed + c * chunk}" .plumbing "nothing known: a probe of the printer and the launch"
       s!"{min chunk (fuzz - c * chunk)} random float-free kernels from seed {seed + c * chunk}, each at 12 parameter sets."
       (randomKernels (seed + c * chunk) (min chunk (fuzz - c * chunk)))) ++
-  [ mk "add" .exactCore "`x + y` on 8192 pairs of floats of every kind." (binary addK rfl),
-    mk "sub" .exactCore "`x - y`." (binary subK rfl),
-    mk "mul" .exactCore "`x * y`." (binary mulK rfl),
-    mk "compare-min-max-abs-neg" .exactCore "`<`, `min`, `max`, `abs`, negation and `select`." (binary exactK rfl),
-    mk "no-contraction" .exactCore "`x * y + x` is a rounded product and a rounded sum, not a fused multiply-add." (binary mulAddK rfl),
-    mk "div" .claimed "`x / y`: OpenCL allows 2.5 ulp unless the device has correctly rounded division." (binary divK rfl),
-    mk "sqrt" .claimed "`sqrt x`: OpenCL allows 3 ulp unless the device has correctly rounded square roots." (binary sqrtK rfl),
-    mk "exp" .unspecified "`exp x` against the host's C library." (binary expK rfl),
-    mk "log" .unspecified "`log x` against the host's C library." (binary logK rfl),
-    mk "sin" .unspecified "`sin x` against the host's C library." (binary sinK rfl),
-    mk "cos" .unspecified "`cos x` against the host's C library." (binary cosK rfl) ]
+  [ mk here% "add" .exactCore "a device scalar is the host scalar by definition" "`x + y` on 8192 pairs of floats of every kind." (binary addK rfl),
+    mk here% "sub" .exactCore "a device scalar is the host scalar by definition" "`x - y`." (binary subK rfl),
+    mk here% "mul" .exactCore "a device scalar is the host scalar by definition" "`x * y`." (binary mulK rfl),
+    mk here% "compare-min-max-abs-neg" .exactCore "a device scalar is the host scalar by definition" "`<`, `min`, `max`, `abs`, negation and `select`." (binary exactK rfl),
+    mk here% "no-contraction" .exactCore "the device compiler may fuse a product and a sum" "`x * y + x` is a rounded product and a rounded sum, not a fused multiply-add." (binary mulAddK rfl),
+    mk here% "div" .claimed "a device scalar is the host scalar by definition" "`x / y`: OpenCL allows 2.5 ulp unless the device has correctly rounded division." (binary divK rfl),
+    mk here% "sqrt" .claimed "a device scalar is the host scalar by definition" "`sqrt x`: OpenCL allows 3 ulp unless the device has correctly rounded square roots." (binary sqrtK rfl),
+    mk here% "exp" .unspecified "a device scalar is the host scalar by definition" "`exp x` against the host's C library." (binary expK rfl),
+    mk here% "log" .unspecified "a device scalar is the host scalar by definition" "`log x` against the host's C library." (binary logK rfl),
+    mk here% "sin" .unspecified "a device scalar is the host scalar by definition" "`sin x` against the host's C library." (binary sinK rfl),
+    mk here% "cos" .unspecified "a device scalar is the host scalar by definition" "`cos x` against the host's C library." (binary cosK rfl) ]
 
 end NumLeanFalse.RunCL32

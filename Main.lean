@@ -11,6 +11,7 @@ theorem a difference refutes, and writes a result file.
 ```
 lake exe numleanfalse                 all tests, results/<device>.json
   --list                              the tests, not run
+  --inventory                         inventory.json: every trusted declaration of the libraries, and its tests
   --only <text>                       the tests whose name contains <text>
   --fuzz <n>                          random kernels per fuzzer (default 200)
   --seed <n>                          the first seed (default 1)
@@ -23,6 +24,7 @@ open NumLeanFalse Lean
 
 structure Config where
   list : Bool := false
+  inventory : Bool := false
   only : Option String := none
   fuzz : Nat := 200
   seed : Nat := 1
@@ -33,6 +35,7 @@ structure Config where
 def parse : Config → List String → Except String Config
   | c, [] => pure c
   | c, "--list" :: r => parse { c with list := true } r
+  | c, "--inventory" :: r => parse { c with inventory := true } r
   | c, "--only" :: s :: r => parse { c with only := some s } r
   | c, "--fuzz" :: s :: r => parse { c with fuzz := s.toNat! } r
   | c, "--seed" :: s :: r => parse { c with seed := s.toNat! } r
@@ -98,9 +101,19 @@ def main (args : List String) : IO UInt32 := do
   let tests := match c.only with
     | some s => tests.filter fun (t : Test) => (t.name.splitOn s).length > 1
     | none => tests
+  if c.inventory then
+    -- the trusted declarations of the libraries, and how many tests target each: `inventory.json`
+    let all := NumLeanFalse.all c.seed c.fuzz
+    let j := Json.arr (NumLeanFalse.inventory.map fun (n, kind, mod) => Json.mkObj [
+      ("name", toString n), ("kind", kind), ("module", toString mod),
+      ("tests", (all.filter fun (t : Test) => t.target.name == n).length)])
+    IO.FS.writeFile "inventory.json" (j.pretty ++ "\n")
+    let covered := (NumLeanFalse.inventory.filter fun (n, _, _) => all.any fun (t : Test) => t.target.name == n).size
+    IO.println s!"{NumLeanFalse.inventory.size} trusted declarations, {covered} with a test: inventory.json"
+    return 0
   if c.list then
     for t in tests do
-      IO.println s!"{pad t.name 44} layer {t.layer.num}  target {t.target}  breaks {t.breaks.map toString |>.getD "-"}"
+      IO.println s!"{pad t.name 44} L{t.layer.num}  {pad t.loc 40} target {t.target.name}  breaks {t.breaks.map toString |>.getD "-"}  [{t.exploits}]"
     return 0
   let envJ ← Report.environment
   let info ← try NumLean.OpenCL.deviceInfo catch e => pure s!"no OpenCL device: {e}"
@@ -108,7 +121,7 @@ def main (args : List String) : IO UInt32 := do
   let mut results : Array (Test × Outcome) := #[]
   let mut lastGroup := ""
   for t in tests do
-    let group := s!"target {t.target}, refutes {t.breaks.map toString |>.getD "(nothing: not a theorem)"}"
+    let group := s!"target {t.target.name}, refutes {t.breaks.map toString |>.getD "(nothing: not a theorem)"}"
     if group != lastGroup then
       IO.println s!"\n{group}"
       lastGroup := group
@@ -131,11 +144,15 @@ def main (args : List String) : IO UInt32 := do
     | none => s!"results/{Report.slug (Report.deviceLine info)}.json"
   unless file == "-" do
     let j := Json.mkObj [
-      ("format", 1),
+      ("format", 2),
       ("arguments", Json.mkObj [("seed", c.seed), ("fuzz", c.fuzz), ("timeout", c.timeout), ("only", c.only.getD "")]),
       ("environment", envJ),
       ("tests", Json.arr (results.map fun (t, o) => Json.mkObj [
-        ("name", t.name), ("target", toString t.target), ("breaks", t.breaks.map toString |>.getD ""),
+        ("name", t.name), ("source", t.loc), ("target", toString t.target.name), ("target_kind", t.target.kind),
+        ("target_module", toString t.target.module), ("target_line", t.target.line),
+        ("runtime_body", t.target.impl.map toString |>.getD ""), ("runtime_body_module", toString t.target.implModule),
+        ("runtime_body_line", t.target.implLine), ("exploits", t.exploits),
+        ("breaks", t.breaks.map toString |>.getD ""),
         ("layer", t.layer.num), ("layer_name", t.layer.name), ("doc", t.doc),
         ("assumes", t.assumes.getD ""), ("outcome", o.tag.toLower), ("detail", o.detail)]))]
     if let some dir := (System.FilePath.mk file).parent then IO.FS.createDirAll dir
