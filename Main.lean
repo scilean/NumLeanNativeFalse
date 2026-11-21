@@ -85,7 +85,10 @@ def runIsolated (c : Config) (t : Test) : IO Outcome := do
       | some (.refuted w) => return .refuted (w ++ note)
       | some o => return o
       | none => return .error s!"unreadable outcome: {l}"
-    | none => return .crashed s!"exit code {exit}, no outcome{note}"
+    | none =>
+      -- what the process said last, so that a crash can be told from a process that never started
+      let last := ((errText.splitOn "\n").filter (!·.trimAscii.isEmpty)).getLast?.getD ""
+      return .crashed s!"exit code {exit}, no outcome{note}{if last.isEmpty then "" else s!"; last line of stderr: {last.take 300}"}"
 
 def pad (s : String) (n : Nat) : String := s ++ String.ofList (List.replicate (n - s.length) ' ')
 
