@@ -69,7 +69,9 @@ under `NumLeanNativeFalse/Kernel/` are by entry point:
 |---|---|---|---|
 | `Kernel/RunCL32.lean` | `KernelLang.runCL32` | the printed OpenCL kernel, one launch | `KernelLang.KernelOps.run_eq` |
 | `Kernel/RunS32.lean` | `KernelLang.runS32` | the printed store kernel, in the buffer of `init` | `KernelLang.StoreKernelOps.run_eq` |
-| `Kernel/RunW32.lean` | `KernelLang.runW32` | the printed work-group program | `KernelLang.WKernelOps.run_eq` |
+| `Kernel/RunW32.lean`, `Kernel/WorkGroupRandom.lean` | `KernelLang.runW32` | the printed work-group program | `KernelLang.WKernelOps.run_eq` |
+| `Kernel/Integers.lean` | `KernelLang.runCL32` | the same, at the edges of the machine integers | `KernelLang.KernelOps.run_eq` |
+| `OpenCL/Scalar32.lean` | `NumLean.CLFloat32.add`, `exp`, … | one device kernel per operation | `NumLean.CLFloat32.toHost_add`, `toHost_exp`, … |
 
 `inventory.json` lists every declaration of the libraries with `@[implemented_by]` or `@[extern]` (and every axiom)
 and whether a gap with a test names it. It is a lower bound on what is trusted, for the reason above.
@@ -107,9 +109,10 @@ the launch **when it is compiled**, so it needs a device:
 lake build Certified.ManyArguments     a kernel with more than 64 arguments         (every device)
 lake build Certified.ForgedBuffer      an integer buffer whose storage disagrees    (every device)
 lake build Certified.WorkGroupSize     a work-group larger than the device has      (devices with at most 1024)
+lake build Certified.Exp               the device's exp against the host's          (nearly every device)
 ```
 
-None of the three uses floating-point arithmetic.
+The first three use no floating-point arithmetic.
 
 ## What was found so far
 
@@ -123,11 +126,15 @@ On an NVIDIA RTX 5070 Ti and on PoCL (see `results/`):
   with a wrong size the device reads outside its buffer. Tests `runCL32/forged-int-buffer/*`.
 * **A work-group program with two outputs is launched with one**, so the arguments of the printed kernel are
   shifted. Test `runW32/two-outputs` (independence assumed).
-* **The integer analysis of a launch can take very long** on a loop that assigns a variable under a wide clamp:
-  a random store kernel in `runS32/random-stores/151` does not get a width in a minute.
-* `+ - * /`, `sqrt`, comparisons and the absence of contraction agree with the host on both devices; `exp`, `log`,
-  `sin`, `cos` do not, on either.
-* 200 random float-free kernels (about 1800 launches) and 150 random store kernels: no difference.
+* **The device's `exp`, `log`, `sin`, `cos` and their kin are not the host's**, and `CLFloat32.toHost_exp` says
+  they are. Tests `CLFloat32/*`, proof `Certified/Exp.lean`. `+ - * /`, `neg`, `abs` and `sqrt` agree. Inside a
+  printed kernel every operation, also `exp`, gives the bits of the device scalar's.
+* **The integer width of a launch: no launch on integers too narrow, and one analysis that does not end.** The
+  edges of 32 and 64 bits (about 10000 launches a device, with the width checked against the integers formed),
+  the conversions to reals and unsigned integers, and random kernels, store kernels and work-group programs all
+  hold. But the polynomial bound of a kernel (`Kernel.bound`) can take longer than anyone waits on a loop whose
+  variable is multiplied by something that depends on it, and the launch asks for it first: test
+  `integers/analysis-ends`, five lines. About one random kernel in 250 does the same.
 
 ## Add a test
 
