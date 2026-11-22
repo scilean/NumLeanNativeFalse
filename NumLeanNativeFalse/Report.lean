@@ -3,7 +3,7 @@ import NumLeanNativeFalse.Basic
 /-!
 # What a result file says about the machine
 
-A result is about one combination of device, driver, compiler, C library and compile flags. `Report.environment`
+A result is about one combination of CPU, C compiler, C library and compile flags. `Report.environment`
 collects what identifies it; a field that cannot be found is the empty string.
 -/
 
@@ -21,6 +21,18 @@ def firstLine (cmd : String) (args : Array String) : IO String := do
     let text := if out.stdout.trimAscii.isEmpty then out.stderr else out.stdout
     return ((text.splitOn "\n").headD "").trimAscii.toString
   catch _ => return ""
+
+/-- The features of the CPU that a launch may depend on: a kernel compiled with `wide := "avx512f"` runs its second
+build on a CPU that has it, and `-mfma` code needs FMA3. -/
+def cpuFeatures : IO (List String) := do
+  try
+    let text ← IO.FS.readFile "/proc/cpuinfo"
+    match (text.splitOn "\n").find? (·.startsWith "flags") with
+    | some l =>
+      let fs := (((l.splitOn ":").getD 1 "").splitOn " ").map (·.trimAscii.toString)
+      return ["fma", "avx", "avx2", "avx512f", "avx512vl", "avx512bw", "avx512dq", "avx512_fp16", "f16c"].filter fs.contains
+    | none => return []
+  catch _ => return []
 
 def cpuModel : IO String := do
   try
@@ -43,45 +55,34 @@ def packageRevs : IO (List (String × Json)) := do
 
 def environment : IO Json := do
   let env (n : String) : IO Json := return Json.str ((← IO.getEnv n).getD "")
-  let devices ← try NumLean.OpenCL.deviceNames catch _ => pure #[]
-  let info ← try NumLean.OpenCL.deviceInfo catch e => pure s!"no OpenCL device: {e}"
   let dirty ← firstLine "git" #["status", "--porcelain", "--", ".", ":!results"]
   return Json.mkObj [
     ("date", ← firstLine "date" #["-u", "+%Y-%m-%dT%H:%MZ"]),
-    ("device", Json.mkObj [
-      ("selected", Json.arr ((info.splitOn "\n").toArray.map Json.str)),
-      ("available", Json.arr (devices.map Json.str)),
-      -- `deviceInfo` has no driver version yet (`CL_DRIVER_VERSION`); for an NVIDIA device this is it
-      ("nvidia_driver", ← firstLine "nvidia-smi" #["--query-gpu=driver_version", "--format=csv,noheader"]),
-      ("NUMLEAN_OPENCL_DEVICE", ← env "NUMLEAN_OPENCL_DEVICE"),
-      ("NUMLEAN_OPENCL_FMA", ← env "NUMLEAN_OPENCL_FMA")]),
     ("host", Json.mkObj [
       ("system", ← firstLine "uname" #["-srm"]),
       ("cpu", ← cpuModel),
-      -- the host's `exp`, `log`, `sin`, `cos` are the C library's
+      ("cpu_features", Json.arr ((← cpuFeatures).toArray.map Json.str)),
+      -- `exp`, `log`, `sin`, `cos` of a kernel and of the semantics are the C library's
       ("c_library", ← firstLine "getconf" #["GNU_LIBC_VERSION"]),
       ("c_library_ldd", ← firstLine "ldd" #["--version"])]),
     ("build", Json.mkObj [
       ("lean", Lean.versionString),
-      -- Lean's C output is compiled by `leanc` (the toolchain's clang) unless `LEAN_CC` is set; the native
-      -- libraries of NumLean and NumLeanOpenCL by the system's `cc`
+      -- the C of every module, kernels included, is compiled by `leanc` (the toolchain's clang) unless
+      -- `LEAN_CC` is set
       ("leanc", ← firstLine "leanc" #["--version"]),
-      ("cc", ← firstLine "cc" #["--version"]),
       ("LEAN_CC", ← env "LEAN_CC"),
       ("flags", compileFlags),
+      ("NUMLEAN_TUNING", ← env "NUMLEAN_TUNING"),
+      ("NUMLEAN_TUNING_HOST", ← env "NUMLEAN_TUNING_HOST"),
       ("NumLeanNativeFalse", ← firstLine "git" #["rev-parse", "HEAD"]),
       ("NumLeanNativeFalse_modified", Json.bool !dirty.isEmpty),
       ("packages", Json.mkObj (← packageRevs))])]
 
-/-- The platform, the device and the OpenCL version of `deviceInfo`, on one line. -/
-def deviceLine (info : String) : String :=
-  let field (k : String) : String :=
-    match (info.splitOn "\n").find? (·.startsWith (k ++ ":")) with
-    | some l => (l.drop (k.length + 1)).trimAscii.toString
-    | none => ""
-  s!"{field "platform"} {field "device"} {field "version"}"
+/-- The name of a result file for this machine: the CPU and the C library. -/
+def machineLine : IO String := do
+  return s!"{← cpuModel} {← firstLine "getconf" #["GNU_LIBC_VERSION"]}"
 
-/-- A file name for the selected device: its description, lower case, with `-` for what is not a letter or digit. -/
+/-- A file name: a description, lower case, with `-` for what is not a letter or digit. -/
 def slug (s : String) : String :=
   let cs := s.toList.map fun c => if c.isAlphanum then c.toLower else '-'
   let rec squeeze : List Char → List Char

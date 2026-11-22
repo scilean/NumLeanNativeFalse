@@ -1,61 +1,75 @@
 import NumLeanNativeFalse.Gaps
 
-/-! # Data for the tests: buffers, transfers, a launch on the host and on the device -/
+/-!
+# A launch of compiled code against its specification
+
+`Host.Compiled.store` is the trusted declaration of the host backend: logically `Kernel.evalTensorAt`, the
+reference semantics of one output of a launch; at run time one call of the C that `@[kernel_extern]` generated.
+`launch` runs a launch both ways and compares every scalar bit for bit: the launch as a user calls it
+(`Host.Compiled.runAt`, whose verdict picks the code), and every other compiled code that is valid for the launch
+(`Host.Compiled.storeCall`: 32-bit and 64-bit integers, with and without bounds tests when the launch allows it).
+The specification is computed by the interpreter of the semantics, in compiled Lean.
+-/
 
 namespace NumLeanNativeFalse
 
-open KernelLang NumLean
+open NumLean NumLean.KernelLang NumLean.Tensor
 
-def v32 (a : Array Float32) : AnyBuf Float32 .real :=
-  AnyBuf.ofTensor (Tensor.ofFn fun i : Fin a.size => a[i] : Float32^[a.size])
+/-- A precision: the bits of a scalar, and how to show one. -/
+structure Prec (R : Type) where
+  name : String
+  bits : R → UInt64
+  fmt : R → String
+  ofFloat : Float → R
 
-/-- The inputs on the device. -/
-def insToDev32 : (Γ : List Ty) → Ins Float32 Γ → Ins (CL Float32) Γ
-  | [], _ => ()
-  | _ :: Γ, (b, rest) =>
-    (match b with
-      | .scalar d x => .scalar d (Tensor.ofHost x)
-      | .array d x => .array d (Tensor.ofHost x)
-      | .ints m d g st r h z => .ints m d g st r h z
-      | .u32s m d g st => .u32s m d g st
-      | .u64s m d g st => .u64s m d g st, insToDev32 Γ rest)
+def p32 : Prec Float32 := ⟨"Float32", fun x => (bits32 x).toUInt64, show32, Float.toFloat32⟩
+def p64 : Prec Float := ⟨"Float64", bits64, show64, id⟩
 
-/-- The scalars of an output, row-major. -/
-def outArr32 {n : Nat} : (τ : Ty) → OutT (Fin n) Float32 τ → Array Float32
-  | .real, x => x.data.toArray
-  | .arr _, x => x.data.toArray
-  | _, _ => #[]
+def verdictName : Host.Verdict → String
+  | .i32 => "32-bit integers, bounds tests" | .i32In => "32-bit integers, no bounds tests"
+  | .i64 => "64-bit integers, bounds tests" | .i64In => "64-bit integers, no bounds tests"
+  | .semantics => "the semantics (no C)"
 
-def outArrDev32 {n : Nat} : (τ : Ty) → OutT (Fin n) (CL Float32) τ → Array Float32
-  | .real, x => (Tensor.toHost x : Float32^[n]).data.toArray
-  | .arr s, x => (Tensor.toHost x : Tensor (NumLean.SmallTensor Float32 s) (Fin n)).data.toArray
-  | _, _ => #[]
+/-- Every compiled code valid for a launch whose test gave `v`. -/
+def variants (v : Host.Verdict) : List Host.Verdict :=
+  match v with
+  | .i32 => [.i32, .i64] | .i32In => [.i32, .i32In, .i64, .i64In]
+  | .i64 => [.i64] | .i64In => [.i64, .i64In] | .semantics => []
 
-def widthName : Option IntW → String
-  | some .i32 => "32-bit integers" | some .i64 => "64-bit integers" | none => "no machine width (the semantics runs)"
+section
+variable {R Rs : Type} [ROps R] {Rt : {r : Rank} → Shape r → Type} [SmallTensorOps R Rt]
+  [HasDefaultFlatRepr R Rs] [ArrayType Rs R]
 
-/-- **The comparison of a per-element kernel**: `Kernel.run` on host tensors (the interpreter of the semantics, in
-safe Lean) against `Kernel.run` on device tensors (the printed kernel, one launch), over `Fin n`.
+/-- The entries of a flat tensor. -/
+def arr {m : Nat} (t : Tensor R (Fin m)) : Array R := (List.finRange m).toArray.map fun i => t[i]
 
-The theorem under test is about device tensors: `run = evalTensor` there. The host stands for `evalTensor` on
-device tensors, which is right when every real operation of the kernel gives the same bits on both (that is the
-`Layer` of the test). -/
-def hostVsDevice {out : Ty} (k : Kernel out) (params : Env Float32 k.sig.params)
-    (ins : Ins Float32 k.sig.bufs) (n : Nat) : IO Outcome := do
-  let w := k.launchWidth (Env.toDevice k.sig.params params) (insToDev32 k.sig.bufs ins) n [n]
-  let host := k.run params ins (Fin n)
-  let dev := k.run (R := CL Float32) (Env.toDevice k.sig.params params) (insToDev32 k.sig.bufs ins) (Fin n)
-  return compare32 (outArr32 out host) (outArrDev32 out dev) s!"n = {n}, {widthName w}"
+/-- A tensor from a function of the position. -/
+def vec (n : Nat) (f : Nat → R) : Tensor R (Fin n) := Tensor.ofFn fun i => f i.val
 
-/-- Markers: distinct small integers. -/
-def marks (n : Nat) (off : Nat := 1) : Array Float32 := Array.ofFn fun (i : Fin n) => Float32.ofNat (i.val + off)
+/-- Distinct small values: `f(i) = (i + off) / 4`, exact at both precisions. -/
+def marks (X : Prec R) (n : Nat) (off : Nat := 1) : Tensor R (Fin n) :=
+  vec n fun i => X.ofFloat ((Float.ofNat (i + off)) / 4)
 
-/-- A buffer of `m` vectors of 3 markers. -/
-def vec3s (m : Nat) : AnyBuf Float32 (.vec 3) :=
-  AnyBuf.ofTensorArr (Tensor.ofFn fun i : Fin m =>
-    SmallTensor.ofFn1 fun (a : Fin 3) => Float32.ofNat (i.val * 3 + a.val + 1) : Tensor (SmallTensor Float32 h(3)) (Fin m))
+/-- **One launch of compiled code against its specification**, every compiled code valid for it. -/
+def launch (X : Prec R) {k : Kernel} (c : Host.Code k R) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs)
+    (gdims : List Nat) {m : Nat} (init : Tensor R (Fin m)) (o : Nat := 0) : Outcome :=
+  match k, c, params, ins with
+  | _, ⟨c, rfl⟩, params, ins =>
+    let spec := arr (c.k.evalTensorAt params ins gdims o init)
+    let v := c.test params ins gdims o m
+    let cmp (what : String) (got : Tensor R (Fin m)) : Outcome :=
+      compareBy X.bits X.fmt spec (arr got) s!"{X.name}, {what}"
+    let first := cmp s!"the launch: {verdictName v.to64}" (c.runAt params ins gdims o init)
+    let rest := (variants v).map fun v' => (verdictName v', cmp s!"the code with {verdictName v'}"
+      (c.storeCall v' o c.noAlias params ins gdims init))
+    match first, Outcome.all rest with
+    | .refuted w, _ => .refuted w
+    | _, .refuted w => .refuted w
+    | _, _ => .holds s!"{X.name}, {m} values, {verdictName v} and {rest.length} compiled codes"
 
-def dev32 {m : Nat} (x : Float32^[m]) : (CL Float32)^[m] := Tensor.ofHost x
-def arr32 {m : Nat} (x : (CL Float32)^[m]) : Array Float32 := (Tensor.toHost x : Float32^[m]).data.toArray
+end
+
+/-- The outcomes of several cases: the first refutation, else the first error, else `holds`. -/
+def cases (os : List (String × Outcome)) : Outcome := Outcome.all os
 
 end NumLeanNativeFalse

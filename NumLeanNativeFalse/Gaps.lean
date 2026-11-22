@@ -3,114 +3,140 @@ import NumLeanNativeFalse.Basic
 /-!
 # The gaps
 
-What NumLean, NumLeanOpenCL and NumLeanKernel believe without a proof, one `Gap` each. A test attacks one of them.
-A new gap goes here, with every declaration it involves.
+What NumLean believes without a proof, one `Gap` each. A test attacks one of them. A new gap goes here, with
+every declaration it involves.
+
+NumLean's host backend has **one trusted declaration**, `Host.Compiled.store`: logically the reference semantics
+of one output of a launch (`Kernel.evalTensorAt`), at run time one call of the C that `@[kernel_extern]` printed
+from the kernel and compiled into the C of the module that tags it. Its docstring states the assumption. The
+gaps below are the ways that assumption can fail: what the C is, who made the value it is called with, what
+buffers it is handed, which integers it uses, how it was compiled.
 -/
 
 namespace NumLeanNativeFalse.Gaps
 
-/-- The per-element kernel that is launched is the text of a printer. -/
-def printedKernel : Gap where
-  id := "printed-kernel"
-  claim := "The OpenCL code generated for a kernel computes what the kernel means in Lean"
+open NumLean
+
+/-- The C text of a kernel is the output of a printer. -/
+def printedC : Gap where
+  id := "printed-c"
+  claim := "The C that @[kernel_extern] prints for a kernel, compiled with NumLean's flags, computes what the kernel means in Lean"
   kind := "printed code"
-  doc := "Kernel.toOpenCL is safe Lean that builds a string; a device compiles and runs it in place of \
-    Kernel.evalTensor. Nothing relates the text to the semantics: the integer operations, the loops, the \
-    sharing of subexpressions, the bounds tests, the literals and the choice of the integer width are all in it."
-  decls := [trusted% KernelLang.Kernel.toOpenCL "its output is compiled and run by the device",
-    target% KernelLang.runCL32, target% KernelLang.runCL64,
-    trusted% KernelLang.Kernel.launchWidth "chooses the machine integers of the launch"]
+  doc := "Kernel.toHostC is safe Lean that builds a string; the C compiler compiles it into the module, and \
+    Host.Compiled.store runs it in place of Kernel.evalTensorAt. Nothing relates the text to the semantics: \
+    the integer operations and their casts, the loops, the sharing of subexpressions, the bounds tests, the \
+    literals, the calls of the C library and the binding of the arguments (Host/Args.lean) are tested, not proved."
+  decls := [target% KernelLang.Host.Compiled.store,
+    trusted% KernelLang.Kernel.toHostC "its output is compiled into the module and run",
+    trusted% KernelLang.Host.externText "the text of the extern around the kernel",
+    trusted% KernelLang.Host.bufReal "reads the arguments of the C from a launch"]
 
-/-- The same for store kernels, with an analysis that has no proof. -/
-def printedStore : Gap where
-  id := "printed-store-kernel"
-  claim := "The OpenCL code generated for a scatter kernel writes what the kernel means in Lean"
-  kind := "printed code"
-  doc := "StoreKernel.toOpenCL is run in place of StoreKernel.evalTensor. The machine integers of a launch are \
-    chosen by StoreKernel.intWidth when the polynomial test does not give 32 bits, and that interval analysis has \
-    no soundness proof."
-  decls := [trusted% KernelLang.StoreKernel.toOpenCL "its output is compiled and run by the device",
-    trusted% KernelLang.StoreKernel.intWidth "an analysis without a soundness proof decides the integer width",
-    target% KernelLang.runS32, target% KernelLang.runS64,
-    target% KernelLang.runInPlaceS32, target% KernelLang.runInPlaceS64]
+/-- A value of `Host.Compiled` is believed to come from the attribute. -/
+def compiledProvenance : Gap where
+  id := "compiled-provenance"
+  claim := "Every Host.Compiled value that reaches a launch was made by @[kernel_extern] for its kernel"
+  kind := "believed data"
+  doc := "Host.Compiled is a structure with public fields. Its docstring says it is to be made by the attribute \
+    only, and Host.Compiled.store trusts its fields call32 and call64 to be the C of the field k; no field \
+    carries a proof of that. Any function of the right type can stand in for the compiled code."
+  decls := [trusted% KernelLang.Host.Compiled "a structure whose fields store believes",
+    target% KernelLang.Host.Compiled.store]
 
-/-- The same for work-group programs: local memory and barriers. -/
-def printedWorkGroup : Gap where
-  id := "printed-work-group"
-  claim := "The OpenCL code generated for a work-group program writes what the program means in Lean"
-  kind := "printed code"
-  doc := "WKernel.toOpenCL is run in place of WKernel.evalTensor: one kernel with __local arrays and barriers \
-    that the printer places, and loads whose bounds tests it leaves out when the range analysis allows."
-  decls := [trusted% KernelLang.WKernel.toOpenCL "its output is compiled and run by the device",
-    target% KernelLang.runW32, target% KernelLang.runW64]
-
-/-- A launch can fail, and the logical model has no failure. -/
-def refusedLaunch : Gap where
-  id := "refused-launch"
-  claim := "When the GPU refuses to run a kernel, the program stops instead of returning a made-up result"
-  kind := "error handling"
-  doc := "CLBuffer.launchRaw reports a failure (too many arguments, a build error, a work-group size the device \
-    does not have, no memory) with lean_panic_fn: a message on stderr, and the output buffers as they were. The \
-    program goes on with them. Every launch is built on it."
-  decls := [target% NumLean.CLBuffer.launchRaw, target% KernelLang.runCL32, target% KernelLang.runW32,
-    target% KernelLang.runS32]
-
-/-- An integer buffer is two unrelated things. -/
+/-- An integer buffer is several unrelated things. -/
 def intBufferStorage : Gap where
   id := "int-buffer-storage"
-  claim := "The bytes stored for an integer array are the values the proofs say it holds"
+  claim := "The integers a compiled kernel reads from a buffer are the ones the semantics reads, and are inside it"
   kind := "believed data"
-  doc := "AnyBuf.ints (and u32s, u64s) takes the logical elements and the storage a device reads as independent \
-    fields, and its size as a third. Every proof it asks for is about the elements. The semantics reads the \
-    elements, a launch the storage."
+  doc := "AnyBuf.ints (and u32s, u64s) takes the elements that the semantics reads (a function), the storage \
+    that the C reads (an IntStore) and the number of elements as independent fields; every proof it asks for \
+    is about the elements. Host.storesOK, the test of a launch, checks only that the storage has the right \
+    type of integers, not its contents or its length; the bounds analysis believes the number of elements."
   decls := [trusted% KernelLang.AnyBuf.ints "a constructor whose fields a launch believes",
     trusted% KernelLang.AnyBuf.u32s "a constructor whose fields a launch believes",
     trusted% KernelLang.AnyBuf.u64s "a constructor whose fields a launch believes",
-    target% KernelLang.runCL32]
+    trusted% KernelLang.Host.storesOK "checks the type of the storage, not its contents",
+    target% KernelLang.Host.Compiled.store]
 
-/-- A work-group launch assumes a shape of program that nothing checks. -/
-def oneOutput : Gap where
-  id := "work-group-outputs"
-  claim := "A work-group program handed to the GPU has exactly one output array"
-  kind := "printed code"
-  doc := "WKernel.run passes one output buffer and one size; WKernel.toOpenCL prints a pointer and a size for \
-    every entry of sig.outs. WKernel.launchWidth, which decides whether the printed kernel may run, does not look \
-    at sig.outs."
-  decls := [trusted% KernelLang.WKernel.launchWidth "decides that the printed kernel may run",
-    trusted% KernelLang.WKernel.toOpenCL "prints one output per entry of sig.outs",
-    target% KernelLang.runW32]
-
-/-- The logical model of a device scalar is the host scalar. -/
-def deviceScalar : Gap where
-  id := "device-scalar"
-  claim := "A floating-point operation on the GPU gives exactly the bits of the same operation on the CPU"
-  kind := "model of the device"
-  doc := "CLFloat32 is a structure around a host Float32, and every operation on it is logically the host's \\
-    (CLFloat32.toHost_add, toHost_exp, …); at run time an operation on scalars that are on the device is a \\
-    device kernel. IEEE 754 and OpenCL promise the same bits for + - * and comparisons, a device may promise \\
-    them for / and sqrt, and nobody promises them for exp, log, sin, cos: there the host has its C library's."
-  decls := [trusted% NumLean.CLFloat32 "logically the host scalar",
-    target% NumLean.CLFloat32.add, target% NumLean.CLFloat32.sub, target% NumLean.CLFloat32.mul, target% NumLean.CLFloat32.div, target% NumLean.CLFloat32.neg, target% NumLean.CLFloat32.abs, target% NumLean.CLFloat32.sqrt, target% NumLean.CLFloat32.exp, target% NumLean.CLFloat32.log, target% NumLean.CLFloat32.sin, target% NumLean.CLFloat32.cos, target% NumLean.CLFloat32.tan, target% NumLean.CLFloat32.sinh, target% NumLean.CLFloat32.cosh, target% NumLean.CLFloat32.tanh, target% NumLean.CLFloat32.asin, target% NumLean.CLFloat32.acos, target% NumLean.CLFloat32.atan]
-
-/-- The integers of the semantics have no bound; the device has 32 or 64 bits. -/
+/-- The integers of the semantics have no bound; the C has 32 or 64 bits. -/
 def machineIntegers : Gap where
   id := "machine-integers"
   claim := "The 32-bit or 64-bit integers chosen for a launch behave like Lean's unbounded integers, and choosing them ends"
   kind := "analysis"
-  doc := "`int` is the mathematical integers. A launch picks 32-bit or 64-bit machine integers when an analysis \
-    bounds every integer of the kernel (a polynomial in the numbers of the launch, else intervals), and runs the \
-    semantics itself otherwise. That the analyses are sound for a machine model (Kernel.evalAtW) is proved. \
-    Not proved: that the printed C is that model (the casts through the unsigned type, k_idiv, the conversions \
-    to and from reals and unsigned integers, the literals), that a launch gives the analysis its true numbers, \
-    the offsets and sizes the printed kernel computes outside the model, and the range rules of the primitives."
-  decls := [trusted% KernelLang.Kernel.launchWidth "decides the integer width of a launch",
-    target% KernelLang.Kernel.polyWidth,
-    trusted% KernelLang.Kernel.intWidth "bounds, outside the proved model, the offsets and sizes the printed kernel computes",
-    trusted% KernelLang.Kernel.evalAtW "the machine model the printed kernel is believed to be",
-    trusted% KernelLang.Kernel.toOpenCL "prints the integer operations",
-    trusted% KernelLang.Lib.u32 "a conversion printed as a C cast", trusted% KernelLang.Lib.u64 "a conversion printed as a C cast",
-    trusted% KernelLang.Lib.int "a conversion printed as a C cast, with a range rule",
-    trusted% KernelLang.Lib.ureal "a conversion printed as a C cast",
-    target% KernelLang.runCL32]
+  doc := "`int` is the mathematical integers. A launch runs the C with machine integers when the test of its plan \
+    bounds every integer of the kernel (a polynomial in the numbers of the launch), and the semantics otherwise; \
+    that this test is sound is proved (Host.Lemmas.test_sound). Not proved: that the printed C is the machine \
+    model (the casts through the unsigned type, the quotient and remainder helpers, the conversions to and from \
+    reals and unsigned integers, the literals), and that computing the plan ends. The plan is computed when the \
+    attribute is given (the build) and at the first launch (the program)."
+  decls := [trusted% KernelLang.Kernel.bound "computed for every kernel; nothing says it ends",
+    trusted% KernelLang.Host.Plan.of "the plan of a kernel, computed at the first launch",
+    trusted% KernelLang.Kernel.toHostC "prints the integer operations",
+    target% KernelLang.Host.Compiled.store]
+
+/-- The C of a kernel is compiled with the flags of whoever tags it. -/
+def compileFlags : Gap where
+  id := "compile-flags"
+  claim := "The C of a kernel is compiled without contraction or reassociation of floating-point expressions"
+  kind := "configuration"
+  doc := "The C of a kernel lives in the C of the module that gives @[kernel_extern], so it is compiled with that \
+    package's moreLeancArgs, not NumLean's. NumLean's README asks a downstream package for -mfma \
+    -ffp-contract=off; the assumption of Host.Compiled.store says the C is compiled with contraction off. Nothing \
+    checks the flags: a package that adds -ffast-math or -ffp-contract=fast gets other bits."
+  decls := [target% KernelLang.Host.Compiled.store,
+    trusted% KernelLang.Kernel.toHostC "its output is compiled with the flags of the tagging package"]
+
+/-- A kernel can have a second build for wider vectors, chosen at run time. -/
+def wideBuild : Gap where
+  id := "wide-build"
+  claim := "The build of a kernel for wider vectors gives the bits of the plain build, and the CPU check is right"
+  kind := "configuration"
+  doc := "@[kernel_extern (wide := \"avx512f\")] compiles the same text a second time under a target attribute \
+    (Host.pushTarget) and a launch runs it when Host.cpuSupports says the CPU has the target. Logically the two \
+    builds are one: store does not distinguish them. The C compiler may vectorise differently, and the CPU \
+    check is C."
+  decls := [trusted% KernelLang.Host.pushTarget "a target attribute around the second build",
+    trusted% KernelLang.Host.cpuSupports "asks the CPU, in C",
+    target% KernelLang.Host.Compiled.store]
+
+/-- The bytes of a float are written by `memcpy`. -/
+def floatBytes : Gap where
+  id := "float-bytes"
+  claim := "The bytes NumLean stores for a float are the bytes of its toBits"
+  kind := "attached code"
+  doc := "Bytes.writeFloat and writeFloat32 are logically the little-endian bytes of x.toBits; core's toBits gives \
+    one NaN for every NaN. The compiled bodies memcpy the float, which keeps the sign and the payload of a NaN. \
+    The docstring says the logic canonicalises and the run time does not; the bytes can be read back raw \
+    (Bytes.readUInt64, ByteArray.get)."
+  decls := [target% Bytes.writeFloat, target% Bytes.writeFloat32, target% Bytes.readUInt64, target% Bytes.readUInt32]
+
+/-- An element size with no law. -/
+def elementSize : Gap where
+  id := "element-size"
+  claim := "The element size the compiled reads of a Buffer multiply by is the size of an element"
+  kind := "believed data"
+  doc := "ByteRepr has a field nUSize, the size of an element as a machine word, which the compiled reads and \
+    bounds tests of Buffer use. Its docstring: data with no law; instances keep the default. Nothing checks it."
+  decls := [trusted% ByteRepr.nUSize "a field without a law that compiled code believes",
+    target% Buffer.getD, trusted% Buffer.get "compiled through ByteRepr.ureadElem, at the offset i * nUSize"]
+
+/-- A storage is believed to be in memory. -/
+def storageInMemory : Gap where
+  id := "storage-in-memory"
+  claim := "Every storage has fewer elements than a machine word addresses"
+  kind := "attached code"
+  doc := "fitsWord is logically size < USize.size / 2 and at run time true, because a storage in memory is smaller. \
+    ArrayType is an open class: a lawful instance can stand for a storage without memory, of any size. The \
+    compiled reads of tensors (Tensor.getImpl, readBlock, the strided loops) compute offsets in USize under the \
+    same belief."
+  decls := [target% fitsWord, trusted% ArrayType "an open class; its storage is believed to be in memory"]
+
+/-- A loop believed to stay in its range. -/
+def writeFlatRange : Gap where
+  id := "write-flat-range"
+  claim := "HasFlatRepr.writeFlat writes only the positions its logical body writes"
+  kind := "attached code"
+  doc := "The logical body skips a position past the block function's domain or past the storage; the compiled \
+    loop (writeFlatImpl) does not test either, because its callers stay in range. The definition is public."
+  decls := [target% HasFlatRepr.writeFlat]
 
 end NumLeanNativeFalse.Gaps

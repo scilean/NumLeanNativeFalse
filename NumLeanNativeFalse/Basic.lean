@@ -1,6 +1,5 @@
 import Lean
-import NumLeanKernel
-import NumLeanKernelOpenCL
+import NumLean
 
 /-!
 # Tests of trusted run-time code
@@ -17,7 +16,11 @@ A test names
 * its **target**: the declaration it goes in through (`target% f` checks, when this library is compiled, that `f`
   exists and carries `@[implemented_by]` or `@[extern]`);
 * the theorem it **breaks** when it finds a difference (`theorem% t` checks that `t` is a theorem);
-* its **layer**: how much of the device the claim under test needs (`Layer`).
+* its **layer**: how much of the hardware the claim under test needs (`Layer`).
+
+A refutation is labelled **native ⊢ False** only when it is one: the test assumes nothing it does not prove, and
+the claim is one the library makes (layers 0 to 3). Otherwise it is labelled **differs**: the compiled code
+disagrees with its specification, and this is not offered as a proof of `False` (`Outcome.label`).
 -/
 
 namespace NumLeanNativeFalse
@@ -25,19 +28,21 @@ namespace NumLeanNativeFalse
 open Lean Elab Term Meta
 
 /-- What a test's claim asks of the hardware. A refutation in a low layer is a defect of the software; in a high
-layer it may be a property of the device. -/
+layer it may be a property of the CPU, the C compiler or the C library. -/
 inductive Layer where
-  /-- No floating-point arithmetic: reals are moved, integers computed, launches set up. Holds on every device,
+  /-- No floating-point arithmetic: reals are moved, integers computed, launches set up. Holds on every machine,
   or it is a bug. -/
   | plumbing
   /-- `+ - *`, comparisons, conversions of small integers, negation, `abs`, `min`, `max`: correctly rounded by
-  IEEE 754 and required so by OpenCL. -/
+  IEEE 754, on every CPU. -/
   | exactCore
-  /-- `/` and `sqrt`: correctly rounded only on a device that says so. -/
+  /-- `/`, `sqrt` and `fma`: correctly rounded by IEEE 754, and on the host by the CPU; a C compiler that
+  rewrites them (contraction, `-ffast-math`) breaks them. -/
   | claimed
   /-- Only NumLean's rounding laws (an error bound), not the bits. -/
   | lawful
-  /-- `exp`, `log`, `sin`, `cos`: no standard fixes the result. -/
+  /-- `exp`, `log`, `sin`, `cos`, the payloads of NaNs: no standard fixes the result. A refutation here is
+  labelled **differs**, never `native ⊢ False`. -/
   | unspecified
   deriving DecidableEq, Repr, Inhabited
 
@@ -45,7 +50,7 @@ def Layer.num : Layer → Nat
   | .plumbing => 0 | .exactCore => 1 | .claimed => 2 | .lawful => 3 | .unspecified => 4
 
 def Layer.name : Layer → String
-  | .plumbing => "plumbing" | .exactCore => "exact core" | .claimed => "claimed by the device"
+  | .plumbing => "plumbing" | .exactCore => "exact core" | .claimed => "correctly rounded"
   | .lawful => "lawful rounding" | .unspecified => "unspecified"
 
 /-- What a test found. -/
@@ -54,7 +59,7 @@ inductive Outcome where
   | holds (detail : String := "")
   /-- A difference: the witness says where. The theorem named by the test is false of what runs. -/
   | refuted (witness : String)
-  /-- The test does not apply to this device. -/
+  /-- The test does not apply to this machine. -/
   | skipped (why : String)
   /-- The test itself failed. -/
   | error (msg : String)
@@ -71,6 +76,11 @@ def Outcome.tag : Outcome → String
 def Outcome.detail : Outcome → String
   | .holds d => d | .refuted w => w | .skipped w => w | .error m => m
   | .timeout s => s!"no answer in {s} s" | .crashed h => h
+
+/-- How a refutation is shown: `native ⊢ False` when the test assumes nothing and its claim is one the library
+makes (layers 0 to 3), `differs` otherwise. -/
+def refutedLabel (layer : Layer) (assumes : Option String) : String :=
+  if assumes.isNone && layer != .unspecified then "native ⊢ False" else "differs"
 
 def Outcome.toJson (o : Outcome) : Json :=
   Json.mkObj [("outcome", o.tag.toLower), ("detail", o.detail)]
@@ -97,7 +107,7 @@ structure Target where
   deriving Repr, Inhabited
 
 /-- **A gap**: one thing that is believed and not proved, which tests attack. A gap is not one declaration. That
-the printed kernel computes the semantics involves a printer (safe Lean whose output a device runs), the launch
+the printed kernel computes the semantics involves a printer (safe Lean whose output a C compiler compiles), the launch
 that runs it and the theorem that says the two agree; that a refused launch has no value involves an `@[extern]`
 function and every launch built on it. The declarations are listed so that a report can link to them, each with
 how it is trusted (`target%`, `trusted%`). -/
@@ -106,7 +116,7 @@ structure Gap where
   id : String
   /-- What is believed, as a statement. -/
   claim : String
-  /-- The kind of gap: `attached code`, `printed code`, `believed data`, `error handling`, `model of the device`,
+  /-- The kind of gap: `attached code`, `printed code`, `believed data`, `error handling`, `model of the hardware`, `configuration`,
   `analysis`. -/
   kind : String
   /-- Why it is only believed, in a sentence or two. -/
@@ -133,7 +143,11 @@ structure Test where
   /-- A hypothesis of the launch that the test assumes without a proof (a refutation is then not yet a proof of
   `False`). -/
   assumes : Option String := none
-  run : IO Outcome
+  /-- The module of `Certified/` that proves `False` from what this test finds, when there is one. -/
+  certified : Option String := none
+  /-- The test. A function, so that nothing of it is computed before it runs: a value of type `IO Outcome` would
+  have its argument computed when the list of tests is built, when the module is loaded. -/
+  run : Unit → IO Outcome
 
 /-- The module and the line of a declaration. -/
 def declPlace (n : Name) : MetaM (Name × Nat) := do
@@ -163,7 +177,7 @@ elab "target% " id:ident : term => do
 
 /-- `trusted% f "how"`: a declaration that is trusted in a way Lean's attributes do not show, with the words for
 it. Not everything trusted carries `@[implemented_by]` or `@[extern]`: an attribute of a library that attaches
-code (`kernel_extern`), a printer whose output a device runs, a string that a backend prints (`FnSpec.prim`), a
+code (`kernel_extern`), a printer whose output is compiled and run, a string that a backend prints (`FnSpec.prim`), a
 constructor whose fields a run-time body believes (`AnyBuf.ints`). Only the existence of `f` is checked. -/
 elab "trusted% " id:ident how:str : term => do
   let n ← realizeGlobalConstNoOverloadWithInfo id
@@ -216,22 +230,32 @@ elab "here%" : term => do
 
 /-! ### Observations
 
-A real is observed by its bits. **All NaNs are one value**: IEEE 754 does not fix the payload or the sign of a
-NaN that an operation produces. -/
+A real is observed by its bits, `toBits`: core Lean's `Float32.toBits` and `Float.toBits` give one NaN for every
+NaN, so a payload is not observed this way (a test of payloads reads them through another route). -/
 
-def bits32 (x : Float32) : UInt32 := if x.isNaN then 0x7fc00000 else x.toBits
+def bits32 (x : Float32) : UInt32 := x.toBits
+def bits64 (x : Float) : UInt64 := x.toBits
 
-def show32 (x : Float32) : String := s!"{x} (0x{String.ofList (Nat.toDigits 16 (bits32 x).toNat)})"
+def hex (n : Nat) : String := "0x" ++ String.ofList (Nat.toDigits 16 n)
 
-/-- The model's values against the device's: `holds`, or the first entries that differ. -/
-def compare32 (model device : Array Float32) (what : String := "") : Outcome :=
-  let bad := (List.range (max model.size device.size)).filter fun i =>
-    (model[i]?.map bits32) != (device[i]?.map bits32)
-  if bad.isEmpty then .holds (if what.isEmpty then s!"{model.size} values" else what)
+def show32 (x : Float32) : String := s!"{x} ({hex (bits32 x).toNat})"
+def show64 (x : Float) : String := s!"{x} ({hex (bits64 x).toNat})"
+
+/-- The specification's values against the compiled code's, compared by `key`: `holds`, or the first entries
+that differ. -/
+def compareBy {α κ : Type} [BEq κ] (key : α → κ) (fmt : α → String) (spec compiled : Array α) (what : String := "") :
+    Outcome :=
+  let bad := (List.range (max spec.size compiled.size)).filter fun i => spec[i]?.map key != compiled[i]?.map key
+  if bad.isEmpty then .holds (if what.isEmpty then s!"{spec.size} values" else what)
   else
     let shown := (bad.take 4).map fun i =>
-      s!"[{i}] model {(model[i]?.map show32).getD "none"}, device {(device[i]?.map show32).getD "none"}"
-    .refuted s!"{bad.length} of {max model.size device.size} values differ{if what.isEmpty then "" else s!" ({what})"}: {"; ".intercalate shown}"
+      s!"[{i}] specification {(spec[i]?.map fmt).getD "none"}, compiled {(compiled[i]?.map fmt).getD "none"}"
+    .refuted s!"{bad.length} of {max spec.size compiled.size} values differ{if what.isEmpty then "" else s!" ({what})"}: {"; ".intercalate shown}"
+
+/-- Bit for bit, `Float32`. -/
+def compare32 (spec compiled : Array Float32) (what : String := "") : Outcome := compareBy bits32 show32 spec compiled what
+/-- Bit for bit, `Float`. -/
+def compare64 (spec compiled : Array Float) (what : String := "") : Outcome := compareBy bits64 show64 spec compiled what
 
 /-- The first refutation of a list of outcomes, else the first error, else `holds` with the count. -/
 def Outcome.all (os : List (String × Outcome)) : Outcome :=

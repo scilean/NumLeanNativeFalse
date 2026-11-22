@@ -9,12 +9,10 @@ outside a buffer), and the others must still report. The parent prints the outco
 theorem a difference refutes, and writes a result file.
 
 ```
-lake exe nativefalse                 all tests, results/<device>.json
+lake exe nativefalse                 all tests, results/<cpu-and-c-library>.json
   --list                              the tests, not run
   --inventory                         inventory.json: every trusted declaration of the libraries, and its tests
   --only <text>                       the tests whose name contains <text>
-  --fuzz <n>                          random kernels per fuzzer (default 200)
-  --seed <n>                          the first seed (default 1)
   --timeout <seconds>                 per test (default 120)
   --out <file>                        the result file ("-": none)
 ```
@@ -26,8 +24,6 @@ structure Config where
   list : Bool := false
   inventory : Bool := false
   only : Option String := none
-  fuzz : Nat := 200
-  seed : Nat := 1
   timeout : Nat := 120
   out : Option String := none
   child : Option String := none
@@ -37,8 +33,6 @@ def parse : Config → List String → Except String Config
   | c, "--list" :: r => parse { c with list := true } r
   | c, "--inventory" :: r => parse { c with inventory := true } r
   | c, "--only" :: s :: r => parse { c with only := some s } r
-  | c, "--fuzz" :: s :: r => parse { c with fuzz := s.toNat! } r
-  | c, "--seed" :: s :: r => parse { c with seed := s.toNat! } r
   | c, "--timeout" :: s :: r => parse { c with timeout := s.toNat! } r
   | c, "--out" :: s :: r => parse { c with out := some s } r
   | c, "--child" :: s :: r => parse { c with child := some s } r
@@ -48,7 +42,7 @@ def marker : String := "@@NUMLEANFALSE "
 
 /-- The child: one test, its outcome as one marked line. -/
 def runChild (t : Test) : IO UInt32 := do
-  let o ← try t.run catch e => pure (Outcome.error (toString e))
+  let o ← try t.run () catch e => pure (Outcome.error (toString e))
   IO.println (marker ++ (o.toJson).compress)
   (← IO.getStdout).flush
   return 0
@@ -57,7 +51,7 @@ def runChild (t : Test) : IO UInt32 := do
 def runIsolated (c : Config) (t : Test) : IO Outcome := do
   let child ← IO.Process.spawn {
     cmd := (← IO.appPath).toString
-    args := #["--child", t.name, "--fuzz", toString c.fuzz, "--seed", toString c.seed]
+    args := #["--child", t.name]
     stdout := .piped, stderr := .piped, stdin := .null }
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
   let err ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
@@ -77,7 +71,7 @@ def runIsolated (c : Config) (t : Test) : IO Outcome := do
     let text := match out.get with | .ok s => s | .error _ => ""
     let errText := match err.get with | .ok s => s | .error _ => ""
     -- what the run-time code said on `stderr` (a refused launch says so there and goes on)
-    let said := (errText.splitOn "\n").filter fun l => l.startsWith "NumLeanOpenCL" || l.startsWith "KernelLang" || l.startsWith "PANIC"
+    let said := (errText.splitOn "\n").filter fun l => l.startsWith "NumLean" || l.startsWith "PANIC" || l.startsWith "INTERNAL PANIC"
     let note := if said.isEmpty then "" else s!" [stderr: {said.eraseDups.take 2}]"
     match (text.splitOn "\n").find? (·.startsWith marker) with
     | some l =>
@@ -96,7 +90,7 @@ def main (args : List String) : IO UInt32 := do
   let c ← match parse {} args with
     | .ok c => pure c
     | .error e => IO.eprintln e; return 2
-  let tests := NumLeanNativeFalse.all c.seed c.fuzz
+  let tests := NumLeanNativeFalse.all
   if let some name := c.child then
     match tests.find? (·.name == name) with
     | some t => return ← runChild t
@@ -106,7 +100,7 @@ def main (args : List String) : IO UInt32 := do
     | none => tests
   if c.inventory then
     -- the trusted declarations of the libraries, and how many tests target each: `inventory.json`
-    let all := NumLeanNativeFalse.all c.seed c.fuzz
+    let all := NumLeanNativeFalse.all
     let j := Json.arr (NumLeanNativeFalse.inventory.map fun (n, kind, mod) => Json.mkObj [
       ("name", toString n), ("kind", kind), ("module", toString mod),
       ("tests", (all.filter fun (t : Test) => t.gap.decls.any (·.name == n) || t.target.name == n).length)])
@@ -119,9 +113,9 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"{pad t.name 44} L{t.layer.num}  {pad t.loc 40} target {t.target.name}  breaks {t.breaks.map toString |>.getD "-"}  [{t.gap.id}]"
     return 0
   let envJ ← Report.environment
-  let info ← try NumLean.OpenCL.deviceInfo catch e => pure s!"no OpenCL device: {e}"
-  IO.println info
-  IO.println "\n\"native ⊢ False\": the compiled code differs from its specification, so a proof by native_decide over it can prove False.\nLean's kernel and proofs that do not trust compiled code are not affected."
+  let machine ← Report.machineLine
+  IO.println s!"machine: {machine}"
+  IO.println "\n\"native ⊢ False\": compiled code contradicts a theorem of the library, with nothing assumed, so a proof by\nnative_decide over it can prove False (certified: a module of Certified/ does). \"differs\": the compiled code\ndisagrees with its specification where nobody promised agreement, or under an assumption the test does not prove.\nLean's kernel and proofs that do not trust compiled code are not affected."
   let mut results : Array (Test × Outcome) := #[]
   let mut lastGroup := ""
   for t in tests do
@@ -131,7 +125,11 @@ def main (args : List String) : IO UInt32 := do
       lastGroup := group
     let o ← runIsolated c t
     let detail := (o.detail.splitOn "\n").headD ""
-    IO.println s!"  {pad (if o matches .refuted _ then "native ⊢ False" else o.tag) 14} L{t.layer.num} {pad t.name 40} {detail.take 230}{if t.assumes.isSome && o matches .refuted _ then "  (assumes: " ++ t.assumes.get! ++ ")" else ""}"
+    let label := if o matches .refuted _ then refutedLabel t.layer t.assumes else o.tag
+    let cert := match t.certified, o with
+      | some m, .refuted _ => s!"  [certified: {m}]"
+      | _, _ => ""
+    IO.println s!"  {pad label 14} L{t.layer.num} {pad t.name 44} {detail.take 230}{if t.assumes.isSome && o matches .refuted _ then "  (assumes: " ++ t.assumes.get! ++ ")" else ""}{cert}"
     (← IO.getStdout).flush
     results := results.push (t, o)
   -- the summary, by layer
@@ -140,16 +138,16 @@ def main (args : List String) : IO UInt32 := do
     let rs := results.filter (·.1.layer == l)
     unless rs.isEmpty do
       let count (p : Outcome → Bool) := (rs.filter fun r => p r.2).size
-      IO.println s!"layer {l.num} ({l.name}): {count (· matches .holds _)} hold, {count (· matches .refuted _)} native ⊢ False, \
+      IO.println s!"layer {l.num} ({l.name}): {count (· matches .holds _)} hold, {(rs.filter fun r => r.2 matches .refuted _ && refutedLabel l r.1.assumes == "native ⊢ False").size} native ⊢ False, {(rs.filter fun r => r.2 matches .refuted _ && refutedLabel l r.1.assumes != "native ⊢ False").size} differ, \
         {count (· matches .timeout _)} timed out, {count (· matches .crashed _)} crashed, \
         {count (fun o => o matches .skipped _ || o matches .error _)} skipped or in error"
   let file := match c.out with
     | some f => f
-    | none => s!"results/{Report.slug (Report.deviceLine info)}.json"
+    | none => s!"results/{Report.slug machine}.json"
   unless file == "-" do
     let j := Json.mkObj [
-      ("format", 3),
-      ("arguments", Json.mkObj [("seed", c.seed), ("fuzz", c.fuzz), ("timeout", c.timeout), ("only", c.only.getD "")]),
+      ("format", 4),
+      ("arguments", Json.mkObj [("timeout", c.timeout), ("only", c.only.getD "")]),
       ("environment", envJ),
       ("gaps", Json.arr ((tests.map (·.gap)).foldl (fun (acc : List Gap) g => if acc.any (·.id == g.id) then acc else acc ++ [g]) [] |>.toArray.map fun g =>
         Json.mkObj [("id", g.id), ("claim", g.claim), ("kind", g.kind), ("doc", g.doc),
@@ -164,7 +162,9 @@ def main (args : List String) : IO UInt32 := do
         ("runtime_body_line", t.target.implLine), ("gap", t.gap.id),
         ("breaks", t.breaks.map toString |>.getD ""),
         ("layer", t.layer.num), ("layer_name", t.layer.name), ("doc", t.doc),
-        ("assumes", t.assumes.getD ""), ("outcome", o.tag.toLower), ("detail", o.detail)]))]
+        ("assumes", t.assumes.getD ""), ("certified", t.certified.getD ""), ("outcome", o.tag.toLower),
+        ("label", if o matches .refuted _ then refutedLabel t.layer t.assumes else o.tag.toLower),
+        ("detail", o.detail)]))]
     if let some dir := (System.FilePath.mk file).parent then IO.FS.createDirAll dir
     IO.FS.writeFile file (j.pretty ++ "\n")
     IO.println s!"\nwritten: {file}"
