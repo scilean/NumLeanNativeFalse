@@ -1,5 +1,6 @@
 import NumLeanNativeFalse
 import NumLeanNativeFalse.Report
+import Misconfigured.Tests
 
 /-!
 # The runner: `lake exe nativefalse`
@@ -90,7 +91,7 @@ def main (args : List String) : IO UInt32 := do
   let c ← match parse {} args with
     | .ok c => pure c
     | .error e => IO.eprintln e; return 2
-  let tests := NumLeanNativeFalse.all
+  let tests := NumLeanNativeFalse.all ++ Misconfigured.tests
   if let some name := c.child then
     match tests.find? (·.name == name) with
     | some t => return ← runChild t
@@ -100,7 +101,7 @@ def main (args : List String) : IO UInt32 := do
     | none => tests
   if c.inventory then
     -- the trusted declarations of the libraries, and how many tests target each: `inventory.json`
-    let all := NumLeanNativeFalse.all
+    let all := NumLeanNativeFalse.all ++ Misconfigured.tests
     let j := Json.arr (NumLeanNativeFalse.inventory.map fun (n, kind, mod) => Json.mkObj [
       ("name", toString n), ("kind", kind), ("module", toString mod),
       ("tests", (all.filter fun (t : Test) => t.gap.decls.any (·.name == n) || t.target.name == n).length)])

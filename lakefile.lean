@@ -32,7 +32,10 @@ lean_exe nativefalse where
 target: a proof that depends on the machine (its CPU, its C library) would fail the build elsewhere. -/
 lean_lib Certified where
 
-/-- Kernels compiled with the flags a downstream package might choose: `-ffast-math` in place of NumLean's
-`-ffp-contract=off`. NumLean says a downstream package must use its flags (its `README.md`); nothing checks it. -/
+/-- Kernels compiled with the flags a downstream package might choose: `-ffast-math` after NumLean's
+`-ffp-contract=off`. NumLean says a downstream package must use its flags (its `README.md`); nothing checks it.
+The runner imports its tests; the library `NumLeanNativeFalse` does not (it is precompiled, this one is not). -/
 lean_lib Misconfigured where
+  roots := #[`Misconfigured.Tests]
+  globs := #[.submodules `Misconfigured]
   moreLeancArgs := #["-mfma", "-ffast-math"]

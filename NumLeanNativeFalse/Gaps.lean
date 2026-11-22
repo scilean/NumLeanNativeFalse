@@ -31,6 +31,19 @@ def printedC : Gap where
     trusted% KernelLang.Host.externText "the text of the extern around the kernel",
     trusted% KernelLang.Host.bufReal "reads the arguments of the C from a launch"]
 
+/-- The C text of a primitive is believed to compute its meaning. -/
+def userPrimitive : Gap where
+  id := "user-primitive"
+  claim := "The C text of every primitive of a kernel computes the primitive's meaning"
+  kind := "believed data"
+  doc := "Expr.call takes a FnSpec: a name, a meaning (spec) and a C template (prim) that the code generator \
+    prints verbatim (Codegen.primC). NumLean lists the text of every primitive as trusted; FnSpec is a structure \
+    with public fields, so the trust extends to any primitive anyone makes, and the attribute accepts any text \
+    without the character #."
+  decls := [trusted% KernelLang.FnSpec "a structure whose C text the code generator prints verbatim",
+    trusted% KernelLang.Codegen.primC "prints the template of a primitive",
+    target% KernelLang.Host.Compiled.store]
+
 /-- A value of `Host.Compiled` is believed to come from the attribute. -/
 def compiledProvenance : Gap where
   id := "compiled-provenance"

@@ -1,6 +1,8 @@
 import NumLeanNativeFalse.Util
 import NumLeanNativeFalse.Host.Forged
 import NumLeanNativeFalse.Storage
+import NumLeanNativeFalse.Host.Printed
+import NumLeanNativeFalse.Host.Config
 
 /-!
 # NumLeanNativeFalse: every test
@@ -12,7 +14,7 @@ NumLean's bytes and machine words. `all` is the list the runner works through.
 namespace NumLeanNativeFalse
 
 def all : List Test :=
-  Forged.tests ++ Storage.tests
+  Printed.tests ++ Config.tests ++ Forged.tests ++ Storage.tests
 
 /-- What Lean's attributes show as trusted in NumLean. -/
 def inventory : Array Trusted := inventory% NumLean
