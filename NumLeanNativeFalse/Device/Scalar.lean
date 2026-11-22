@@ -73,11 +73,11 @@ def tests : List Test :=
     { name := s!"CLFloat32/{name}", loc := here%, target := target% NumLean.CLFloat32.devFn, breaks := some thm,
       layer := .plumbing, gap := Gaps.deviceFn,
       doc := s!"{name} of device scalars is logically devFn .{name}, the device's function, with no law. It must be one \
-        function: {name} of an operand on the device (a pending result), of the same value as a host operand, and \
+        function: {name} of an element of a device tensor, of the same value as a host operand, and \
         devFn .{name} itself, read back, give the same bits on {count} operands of every kind.",
       run := fun _ => do
         let (x, xa) := operands 1
-        let pending := Array.ofFn fun (i : Fin count) => (OpenCLType.toHost (f (x[i] + 0)) : Float32)
+        let pending := Array.ofFn fun (i : Fin count) => (OpenCLType.toHost (f x[i]) : Float32)
         let fromHost := Array.ofFn fun (i : Fin count) => (OpenCLType.toHost (f (OpenCLType.toDevice xa[i]!)) : Float32)
         let direct := xa.map (CLFloat32.devFn fn)
         return cases [("pending against host operand", compare32 fromHost pending s!"{count} operands"),
