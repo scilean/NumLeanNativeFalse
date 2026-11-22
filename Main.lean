@@ -10,7 +10,7 @@ outside a buffer), and the others must still report. The parent prints the outco
 theorem a difference refutes, and writes a result file.
 
 ```
-lake exe nativefalse                 all tests, results/<cpu-and-c-library>.json
+lake exe nativefalse                 all tests, results/<cpu-c-library-device>.json
   --list                              the tests, not run
   --inventory                         inventory.json: every trusted declaration of the libraries, and its tests
   --only <text>                       the tests whose name contains <text>
@@ -39,11 +39,12 @@ def parse : Config → List String → Except String Config
   | c, "--child" :: s :: r => parse { c with child := some s } r
   | _, a :: _ => throw s!"unknown argument {a}"
 
-def marker : String := "@@NUMLEANFALSE "
+def marker : String := outcomeMarker
 
-/-- The child: one test, its outcome as one marked line. -/
+/-- The child: one test, its outcome as one marked line. A test that needs an OpenCL device is skipped without one. -/
 def runChild (t : Test) : IO UInt32 := do
-  let o ← try t.run () catch e => pure (Outcome.error (toString e))
+  let o ← if t.onDevice && !(← Report.hasDevice) then pure (Outcome.skipped "no OpenCL device")
+    else try t.run () catch e => pure (Outcome.error (toString e))
   IO.println (marker ++ (o.toJson).compress)
   (← IO.getStdout).flush
   return 0
@@ -72,7 +73,8 @@ def runIsolated (c : Config) (t : Test) : IO Outcome := do
     let text := match out.get with | .ok s => s | .error _ => ""
     let errText := match err.get with | .ok s => s | .error _ => ""
     -- what the run-time code said on `stderr` (a refused launch says so there and goes on)
-    let said := (errText.splitOn "\n").filter fun l => l.startsWith "NumLean" || l.startsWith "PANIC" || l.startsWith "INTERNAL PANIC"
+    let said := (errText.splitOn "\n").filter fun l => l.startsWith "NumLean" || l.startsWith "PANIC" ||
+      l.startsWith "INTERNAL PANIC" || l.startsWith "numleanopencl"
     let note := if said.isEmpty then "" else s!" [stderr: {said.eraseDups.take 2}]"
     match (text.splitOn "\n").find? (·.startsWith marker) with
     | some l =>
@@ -116,6 +118,7 @@ def main (args : List String) : IO UInt32 := do
   let envJ ← Report.environment
   let machine ← Report.machineLine
   IO.println s!"machine: {machine}"
+  IO.println (← Report.deviceInfo)
   IO.println "\n\"native ⊢ False\": compiled code contradicts a theorem of the library, with nothing assumed, so a proof by\nnative_decide over it can prove False (certified: a module of Certified/ does). \"differs\": the compiled code\ndisagrees with its specification where nobody promised agreement, or under an assumption the test does not prove.\nLean's kernel and proofs that do not trust compiled code are not affected."
   let mut results : Array (Test × Outcome) := #[]
   let mut lastGroup := ""

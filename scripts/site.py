@@ -18,6 +18,7 @@ REPOS = {
     "NumLeanNativeFalse": ("https://github.com/scilean/NumLeanNativeFalse", None),
     "Certified": ("https://github.com/scilean/NumLeanNativeFalse", None),
     "Misconfigured": ("https://github.com/scilean/NumLeanNativeFalse", None),
+    "NumLeanOpenCL": ("https://github.com/scilean/NumLeanOpenCL", "NumLeanOpenCL"),
     "NumLean": ("https://github.com/scilean/NumLean", "NumLean"),
 }
 DETAIL = 700  # characters of an outcome's detail kept in the page; the result file has all of it
@@ -54,7 +55,8 @@ def load():
     revs = {}
     for rid, d in loaded:
         env = d.get("environment", {})
-        host, build = env.get("host", {}), env.get("build", {})
+        dev, host, build = env.get("device", {}), env.get("host", {}), env.get("build", {})
+        sel = dev.get("selected", [])
         feats = host.get("cpu_features", [])
         pk = build.get("packages", {})
         if not revs:
@@ -71,12 +73,15 @@ def load():
                     } for x in g.get("declarations", [])]}
         runs.append({
             "id": rid,
-            # a run is a machine: its CPU, what vectors it has (a kernel's wide build runs on AVX-512), its C library
-            "device": host.get("cpu", "") or rid,
-            "platform": "AVX-512" if "avx512f" in feats else ("AVX2" if "avx2" in feats else ""),
-            "version": host.get("c_library", ""),
+            # a run is a machine (its CPU, what vectors it has: a kernel's wide build runs on AVX-512, its C library)
+            # and the OpenCL device selected on it
+            "device": field(sel, "device") or "no OpenCL device",
+            "platform": field(sel, "platform"),
+            "version": field(sel, "version"),
+            "driver": dev.get("nvidia_driver", ""),
+            "vectors": "AVX-512" if "avx512f" in feats else ("AVX2" if "avx2" in feats else ""),
             "features": " ".join(feats),
-            "driver": build.get("leanc", "").split(" (")[0],
+            "compiler": build.get("leanc", "").split(" (")[0],
             "cpu": host.get("cpu", ""),
             "system": host.get("system", ""),
             "libc": host.get("c_library", "") or host.get("c_library_ldd", ""),
@@ -88,6 +93,7 @@ def load():
             "modified": bool(build.get("NumLeanNativeFalse_modified", False)),
             "kernel": pk.get("NumLean", "")[:8],
             "numlean": pk.get("NumLean", "")[:8],
+            "opencl": pk.get("NumLeanOpenCL", "")[:8],
             "date": env.get("date", ""),
             "tuning": build.get("NUMLEAN_TUNING_HOST", "") or build.get("NUMLEAN_TUNING", ""),
         })
@@ -199,7 +205,7 @@ thead th button { font: inherit; color: inherit; background: none; border: 0; pa
 tbody tr:last-child td { border-bottom: 0; }
 #runs td { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #runs td.dev { font-weight: 600; white-space: normal; min-width: 11rem; }
-#runs td.dev small { display: block; font-weight: 400; color: var(--dim); }
+#runs td.dev small, #runs td small { display: block; font-weight: 400; color: var(--dim); }
 #runs tr.on td { background: var(--sunk); }
 #runs td.m { font-family: var(--mono); font-size: 0.78rem; }
 .tally { display: inline-flex; gap: 0.25rem; }
@@ -271,7 +277,7 @@ footer code { color: var(--fg); }
 <div class="wrap">
   <header>
     <h1>NumLean<span class="turn">NativeFalse</span></h1>
-    <p class="lede">Where the compiled code of NumLean differs from what its theorems say, machine by machine.
+    <p class="lede">Where the compiled code of NumLean and NumLeanOpenCL differs from what their theorems say, machine by machine.
       A row is a test, a column is a machine.</p>
     <p class="lede"><b>Lean's kernel is not affected.</b> A <span class="pill refuted">native ⊢ False</span> means that compiled code
       contradicts a theorem of the library with nothing assumed: a proof which trusts this code, through
@@ -285,7 +291,7 @@ footer code { color: var(--fg); }
   <section>
     <h2>Runs</h2>
     <div class="controls">
-      <input type="search" id="q" placeholder="Search CPU, C library, compiler, version…" aria-label="Search the runs">
+      <input type="search" id="q" placeholder="Search device, CPU, C library, driver…" aria-label="Search the runs">
       <span id="facets" class="controls" style="margin:0"></span>
       <label class="check"><input type="checkbox" id="latest"> newest per machine</label>
     </div>
@@ -361,11 +367,11 @@ const pill = (o, layer, n, soft) => {
   p.textContent = (n != null ? n + " " : "") + (o ? (isSoft ? "differs" : WORD[o] || o) : "not run");
   return p;
 };
-const machine = (r) => [r.device, r.platform, r.cpu].join("|");
+const machine = (r) => [r.device, r.platform, r.cpu, r.libc].join("|");
 const day = (r) => (r.date || "").slice(0, 10);
 
 // ---- state
-const FACETS = [["platform", "Vectors"], ["device", "CPU"], ["lean", "Lean"], ["numlean", "NumLean"], ["libc", "C library"]];
+const FACETS = [["platform", "Platform"], ["device", "Device"], ["cpu", "CPU"], ["numlean", "NumLean"], ["libc", "C library"]];
 const state = { q: "", facet: {}, latest: false, cmp: null, layers: null, groupBy: "gap", gap: null, onlyFalse: false, onlyDiff: false,
   sort: "date", sel: null };
 try {
@@ -429,7 +435,7 @@ function drawRuns() {
   const rs = shownRuns(); const table = $("runs"); table.replaceChildren();
   $("runCount").textContent = rs.length + " of " + DATA.runs.length + " runs shown, " + state.cmp.size + " compared.";
   const head = el("tr");
-  const cols = [["", null], ["CPU", "device"], ["C compiler", null], ["Features", null], ["C library", null], ["Lean", null], ["NumLean", null],
+  const cols = [["", null], ["Device", "device"], ["Driver", null], ["CPU", null], ["C library", null], ["Lean", null], ["NumLean", null],
     ["Date", "date"], ["L0", "false"], ["L1–2", null], ["L4", null]];
   for (const [label, sort] of cols) {
     const th = el("th");
@@ -453,10 +459,12 @@ function drawRuns() {
       for (const o of ORDER) if (n[o] && o !== "skipped") w.append(pill(o, layers[0], n[o], layers.includes(4)));
       td.append(w); return td;
     };
-    tr.append(c0, dev, el("td", "m", r.driver || "–"), el("td", "m", r.platform || "–"), el("td", "m", r.libc || "–"), el("td", "m", r.lean || "–"),
+    const cpu = el("td", null, r.cpu || "–"); if (r.vectors) cpu.append(el("small", null, r.vectors));
+    tr.append(c0, dev, el("td", "m", r.driver || "–"), cpu, el("td", "m", r.libc || "–"), el("td", "m", r.lean || "–"),
       el("td", "m", r.kernel || "–"), el("td", "m", day(r) || "–"), tally([0]), tally([1, 2]), tally([3, 4]));
     tr.title = ["system " + r.system, "cc " + r.cc, "leanc " + r.leanc, "flags " + r.flags, "NumLeanNativeFalse " + r.rev + (r.modified ? " (modified)" : ""),
-      "NumLean " + r.numlean, "CPU features " + r.features, "tuning " + (r.tuning || "default")].join("\n");
+      "NumLean " + r.numlean, "NumLeanOpenCL " + (r.opencl || "–"), "C compiler " + r.compiler, "CPU features " + r.features,
+      "tuning " + (r.tuning || "default")].join("\n");
     tbody.append(tr);
   }
   if (!rs.length) { const tr = el("tr"); const td = el("td", null, DATA.runs.length ? "No run matches." : "No result files yet."); td.colSpan = cols.length; tr.append(td); tbody.append(tr); }

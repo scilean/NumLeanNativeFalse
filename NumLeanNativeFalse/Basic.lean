@@ -77,6 +77,9 @@ def Outcome.detail : Outcome → String
   | .holds d => d | .refuted w => w | .skipped w => w | .error m => m
   | .timeout s => s!"no answer in {s} s" | .crashed h => h
 
+/-- The line by which a test's process reports its outcome to the runner. -/
+def outcomeMarker : String := "@@NUMLEANFALSE "
+
 /-- How a refutation is shown: `native ⊢ False` when the test assumes nothing and its claim is one the library
 makes (layers 0 to 3), `differs` otherwise. -/
 def refutedLabel (layer : Layer) (assumes : Option String) : String :=

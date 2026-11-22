@@ -1,9 +1,10 @@
 import NumLeanNativeFalse.Basic
+import NumLeanOpenCL
 
 /-!
 # What a result file says about the machine
 
-A result is about one combination of CPU, C compiler, C library and compile flags. `Report.environment`
+A result is about one combination of CPU, C compiler, C library, compile flags, and OpenCL device and driver. `Report.environment`
 collects what identifies it; a field that cannot be found is the empty string.
 -/
 
@@ -53,11 +54,27 @@ def packageRevs : IO (List (String × Json)) := do
       | _, _ => none
   catch _ => return []
 
+/-- The selected OpenCL device, as NumLeanOpenCL describes it, or why there is none. -/
+def deviceInfo : IO String := try NumLean.OpenCL.deviceInfo catch e => pure s!"no OpenCL device: {e}"
+
+/-- Whether an OpenCL device can be used. -/
+def hasDevice : IO Bool := do
+  try return !(← NumLean.OpenCL.deviceNames).isEmpty catch _ => return false
+
 def environment : IO Json := do
   let env (n : String) : IO Json := return Json.str ((← IO.getEnv n).getD "")
+  let devices ← try NumLean.OpenCL.deviceNames catch _ => pure #[]
+  let info ← deviceInfo
   let dirty ← firstLine "git" #["status", "--porcelain", "--", ".", ":!results"]
   return Json.mkObj [
     ("date", ← firstLine "date" #["-u", "+%Y-%m-%dT%H:%MZ"]),
+    ("device", Json.mkObj [
+      ("selected", Json.arr ((info.splitOn "\n").toArray.map Json.str)),
+      ("available", Json.arr (devices.map Json.str)),
+      -- `deviceInfo` has no driver version (`CL_DRIVER_VERSION`); for an NVIDIA device this is it
+      ("nvidia_driver", ← firstLine "nvidia-smi" #["--query-gpu=driver_version", "--format=csv,noheader"]),
+      ("NUMLEAN_OPENCL_DEVICE", ← env "NUMLEAN_OPENCL_DEVICE"),
+      ("NUMLEAN_OPENCL_FMA", ← env "NUMLEAN_OPENCL_FMA")]),
     ("host", Json.mkObj [
       ("system", ← firstLine "uname" #["-srm"]),
       ("cpu", ← cpuModel),
@@ -78,9 +95,18 @@ def environment : IO Json := do
       ("NumLeanNativeFalse_modified", Json.bool !dirty.isEmpty),
       ("packages", Json.mkObj (← packageRevs))])]
 
-/-- The name of a result file for this machine: the CPU and the C library. -/
+/-- The platform, the device and the OpenCL version of `deviceInfo`, on one line. -/
+def deviceLine (info : String) : String :=
+  let field (k : String) : String :=
+    match (info.splitOn "\n").find? (·.startsWith (k ++ ":")) with
+    | some l => (l.drop (k.length + 1)).trimAscii.toString
+    | none => ""
+  s!"{field "platform"} {field "device"} {field "version"}"
+
+/-- The name of a result file: the CPU and the C library, and the OpenCL device when there is one. -/
 def machineLine : IO String := do
-  return s!"{← cpuModel} {← firstLine "getconf" #["GNU_LIBC_VERSION"]}"
+  let host := s!"{← cpuModel} {← firstLine "getconf" #["GNU_LIBC_VERSION"]}"
+  if ← hasDevice then return s!"{host} {deviceLine (← deviceInfo)}" else return host
 
 /-- A file name: a description, lower case, with `-` for what is not a letter or digit. -/
 def slug (s : String) : String :=

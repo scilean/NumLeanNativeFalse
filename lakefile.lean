@@ -12,9 +12,18 @@ package NumLeanNativeFalse where
   -- A result file records them (`NumLeanNativeFalse.Report.compileFlags`): keep the two in step.
   moreLeancArgs := #["-mfma", "-ffp-contract=off"]
 
--- NumLean alone, on `master` (the host backend: kernels compiled to C by `@[kernel_extern]`); `lake-manifest.json`
--- pins the commit, and a result file records it. NumLeanOpenCL comes back when it is bumped to this NumLean.
-require NumLean from git "git@github.com:scilean/NumLean.git" @ "master"
+-- NumLean at the commit NumLeanOpenCL's `kernel-port` is built on (`a75bfca7`: master `2a7cb368` and
+-- `KernelOps.runNewCovered`). Required here, before NumLeanOpenCL, because NumLeanOpenCL requires NumLean from a local
+-- path (`../NumLean-kp-stable`) until that branch is merged: the root's requirement wins.
+require NumLean from git "git@github.com:scilean/NumLean.git" @ "a75bfca74ac4cd81af9df7fdbecf409dab71cabc"
+
+-- The OpenCL backend: NumLean's kernel language launched on a device (`kernel-port`).
+require NumLeanOpenCL from git "git@github.com:scilean/NumLeanOpenCL.git" @ "kernel-port"
+
+/-- The native library of NumLeanOpenCL (built in its package), for executables. -/
+def nativeLinkArgs : Array String :=
+  let dir := (__dir__ / ".lake" / "packages" / "NumLeanOpenCL" / ".lake" / "build" / "lib").toString
+  #[s!"-L{dir}", "-lNumLeanOpenCLNative", s!"-Wl,-rpath,{dir}"]
 
 /-- The tests: one module per gap. Precompiled: the C of a kernel tagged `@[kernel_extern]` exists only in the C of
 its module, and a proof by `native_decide` (`Certified/`) runs it through the interpreter, which finds it only in a
@@ -27,6 +36,7 @@ lean_lib NumLeanNativeFalse where
 @[default_target]
 lean_exe nativefalse where
   root := `Main
+  moreLinkArgs := nativeLinkArgs
 
 /-- Proofs of `False` by `native_decide`, one module each: `lake build Certified.ForgedCompiled`. Not a default
 target: a proof that depends on the machine (its CPU, its C library) would fail the build elsewhere. -/
