@@ -35,9 +35,9 @@ def insToDev32 : (Γ : List Ty) → Ins Float32 Γ → Ins (CL Float32) Γ
     (match b with
       | .scalar d x => .scalar d (Tensor.ofHost x)
       | .array d x => .array d (Tensor.ofHost x)
-      | .ints m d g st r h z => .ints m d g st r h z
-      | .u32s m d g st => .u32s m d g st
-      | .u64s m d g st => .u64s m d g st, insToDev32 Γ rest)
+      | .ints st d r h z => .ints st d r h z
+      | .u32s st d h => .u32s st d h
+      | .u64s st d h => .u64s st d h, insToDev32 Γ rest)
 
 def insToDev64 : (Γ : List Ty) → Ins Float Γ → Ins (CL Float64) Γ
   | [], _ => ()
@@ -45,9 +45,9 @@ def insToDev64 : (Γ : List Ty) → Ins Float Γ → Ins (CL Float64) Γ
     (match b with
       | .scalar d x => .scalar d (Tensor.ofHost x)
       | .array d x => .array d (Tensor.ofHost x)
-      | .ints m d g st r h z => .ints m d g st r h z
-      | .u32s m d g st => .u32s m d g st
-      | .u64s m d g st => .u64s m d g st, insToDev64 Γ rest)
+      | .ints st d r h z => .ints st d r h z
+      | .u32s st d h => .u32s st d h
+      | .u64s st d h => .u64s st d h, insToDev64 Γ rest)
 
 /-- The parameters of a launch on the device. -/
 def envToDev32 : (Γ : List Ty) → Env Float32 Γ → Env (CL Float32) Γ
@@ -86,6 +86,28 @@ def onDevice64 {out : Ty} (k : ElemKernel out) (params : Env Float k.sig.params)
   let d : Tensor (CL Float64) (Fin (axesSize gdims * out.outWidth)) :=
     k.runFlat (envToDev64 k.sig.params params) (insToDev64 k.sig.bufs ins) gdims
   compare64 spec (arr64 d) (if what.isEmpty then s!"Float64, {gdims}" else what)
+
+/-- **A per-element kernel on the device against its semantics on the device scalars** (`Kernel.evalTensor` at
+`CL Float32`), for kernels whose meaning involves the device's own functions (`devFn`: `exp`, `tanh`, …): the
+semantics evaluates them on the device, one scalar kernel per call. -/
+def onDeviceSem32 {out : Ty} (k : ElemKernel out) (params : Env Float32 k.sig.params) (ins : Ins Float32 k.sig.bufs)
+    (gdims : List Nat) (what : String := "") : Outcome :=
+  let pD := envToDev32 k.sig.params params
+  let iD := insToDev32 k.sig.bufs ins
+  let m := axesSize gdims * out.outWidth
+  let spec : Tensor (CL Float32) (Fin m) := k.toKernel.evalTensor pD iD gdims (dev32 (vec m fun _ => 0))
+  let d : Tensor (CL Float32) (Fin m) := k.runFlat pD iD gdims
+  compare32 (arr32 spec) (arr32 d) (if what.isEmpty then s!"Float32, {gdims}, semantics on the device scalars" else what)
+
+/-- The same at `Float64`. -/
+def onDeviceSem64 {out : Ty} (k : ElemKernel out) (params : Env Float k.sig.params) (ins : Ins Float k.sig.bufs)
+    (gdims : List Nat) (what : String := "") : Outcome :=
+  let pD := envToDev64 k.sig.params params
+  let iD := insToDev64 k.sig.bufs ins
+  let m := axesSize gdims * out.outWidth
+  let spec : Tensor (CL Float64) (Fin m) := k.toKernel.evalTensor pD iD gdims (dev64 (vec m fun _ => 0))
+  let d : Tensor (CL Float64) (Fin m) := k.runFlat pD iD gdims
+  compare64 (arr64 spec) (arr64 d) (if what.isEmpty then s!"Float64, {gdims}, semantics on the device scalars" else what)
 
 /-- Whether the selected device computes in double precision (its description says `fp64`, or a launch at
 `Float64` gives the right bits for a sum). -/

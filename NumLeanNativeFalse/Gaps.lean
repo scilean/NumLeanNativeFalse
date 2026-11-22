@@ -1,16 +1,21 @@
 import NumLeanNativeFalse.Basic
+import NumLeanOpenCL
 
 /-!
 # The gaps
 
 What NumLean believes without a proof, one `Gap` each. A test attacks one of them. A new gap goes here, with
-every declaration it involves.
+every declaration it involves, and its status (`Gap.status`): `open`, `belief` (the library documents it as a
+belief that remains; the tests show where it ends), or `closed by …` (the bad input no longer elaborates or now
+agrees, and its tests check that).
 
 NumLean's host backend has **one trusted declaration**, `Host.Compiled.store`: logically the reference semantics
 of one output of a launch (`Kernel.evalTensorAt`), at run time one call of the C that `@[kernel_extern]` printed
-from the kernel and compiled into the C of the module that tags it. Its docstring states the assumption. The
-gaps below are the ways that assumption can fail: what the C is, who made the value it is called with, what
-buffers it is handed, which integers it uses, how it was compiled.
+from the kernel and compiled into the C of the module that tags it. Since NumLean `689934b8` its inputs are tied to
+what it trusts by construction: a `Host.Compiled` carries a `Host.Cert` (an opaque type that only trusted code
+inhabits), a buffer of integers is its storage (`IntStore`), and a backend prints only the closed set of library
+primitives `LibOp`. The gaps below are what is left: what the C is, who made the certificate, which integers and
+which flags, and what the dispatch around the compiled kernels promises.
 -/
 
 namespace NumLeanNativeFalse.Gaps
@@ -31,16 +36,31 @@ def printedC : Gap where
     trusted% KernelLang.Host.externText "the text of the extern around the kernel",
     trusted% KernelLang.Host.bufReal "reads the arguments of the C from a launch"]
 
-/-- The C text of a primitive is believed to compute its meaning. -/
+/-- A primitive made by a user had its own C text. Closed: a backend prints only `LibOp`. -/
 def userPrimitive : Gap where
   id := "user-primitive"
   claim := "The C text of every primitive of a kernel computes the primitive's meaning"
   kind := "believed data"
-  doc := "Expr.call takes a FnSpec: a name, a meaning (spec) and a C template (prim) that the code generator \
-    prints verbatim (Codegen.primC). NumLean lists the text of every primitive as trusted; FnSpec is a structure \
-    with public fields, so the trust extends to any primitive anyone makes, and the attribute accepts any text \
-    without the character #."
-  decls := [trusted% KernelLang.FnSpec "a structure whose C text the code generator prints verbatim",
+  doc := "Before NumLean 689934b8, Expr.call took a FnSpec whose C template (prim) a user wrote and the code \
+    generator printed verbatim. Now a primitive (Prim) has no text of its own: a backend prints only the closed set \
+    LibOp, a Prim with lib := some op carries lib_spec : op.Means spec, and a primitive with lib := none is \
+    reported by Kernel.codegenIssues, refused by @[kernel_extern] and runs the semantics on both backends."
+  decls := [trusted% KernelLang.Prim "a structure; lib_spec ties its meaning to a library operation",
+    trusted% KernelLang.Kernel.codegenIssues "names a primitive that no backend prints",
+    target% KernelLang.Host.Compiled.store]
+  status := "closed by NumLean 689934b8 (LibOp), NumLeanOpenCL 4996648"
+
+/-- The text of every library primitive computes its meaning. -/
+def libOpText : Gap where
+  id := "lib-op-text"
+  claim := "The C and OpenCL text of every library primitive (LibOp.tag) computes its meaning (LibOp.spec)"
+  kind := "printed code"
+  doc := "LibOp is the closed set of primitives a backend prints: fma, tanh, the unsigned operations (with the \
+    tests that make C's division by zero and wide shifts total), the conversions between int, u32, u64 and real, \
+    the literals, and the operations of small arrays of integers. Each text is a template of Codegen.primC, trusted \
+    to compute LibOp.spec on every width a launch may choose, on the host and on a device."
+  decls := [trusted% KernelLang.LibOp.tag "the template a backend prints",
+    trusted% KernelLang.LibOp.spec "the meaning the semantics computes",
     trusted% KernelLang.Codegen.primC "prints the template of a primitive",
     target% KernelLang.Host.Compiled.store]
 
@@ -49,26 +69,35 @@ def compiledProvenance : Gap where
   id := "compiled-provenance"
   claim := "Every Host.Compiled value that reaches a launch was made by @[kernel_extern] for its kernel"
   kind := "believed data"
-  doc := "Host.Compiled is a structure with public fields. Its docstring says it is to be made by the attribute \
-    only, and Host.Compiled.store trusts its fields call32 and call64 to be the C of the field k; no field \
-    carries a proof of that. Any function of the right type can stand in for the compiled code."
+  doc := "Host.Compiled has a field cert : Host.Cert k R call32 call64 wide, an opaque type without a constructor, \
+    indexed by the kernel and the calls (NumLean 689934b8): a Compiled made by hand without a certificate does not \
+    elaborate, one by choice is noncomputable. The documented belief that remains: every Host.Cert is made by \
+    @[kernel_extern], i.e. no program declares an @[extern], @[implemented_by] or unsafe constant of that type of \
+    its own. The attribute's own certificate certifies the kernel as the logic sees it, while the C is printed from \
+    the kernel as the elaborator computes it."
   decls := [trusted% KernelLang.Host.Compiled "a structure whose fields store believes",
+    trusted% KernelLang.Host.Cert "an opaque type inhabited only by trusted code",
     target% KernelLang.Host.Compiled.store]
+  status := "belief (NumLean 689934b8: Host.Cert)"
 
-/-- An integer buffer is several unrelated things. -/
+/-- An integer buffer was several unrelated things. Closed: it is its storage. -/
 def intBufferStorage : Gap where
   id := "int-buffer-storage"
   claim := "The integers a compiled kernel reads from a buffer are the ones the semantics reads, and are inside it"
   kind := "believed data"
-  doc := "AnyBuf.ints (and u32s, u64s) takes the elements that the semantics reads (a function), the storage \
-    that the C reads (an IntStore) and the number of elements as independent fields; every proof it asks for \
-    is about the elements. Host.storesOK, the test of a launch, checks only that the storage has the right \
-    type of integers, not its contents or its length; the bounds analysis believes the number of elements."
-  decls := [trusted% KernelLang.AnyBuf.ints "a constructor whose fields a launch believes",
-    trusted% KernelLang.AnyBuf.u32s "a constructor whose fields a launch believes",
-    trusted% KernelLang.AnyBuf.u64s "a constructor whose fields a launch believes",
-    trusted% KernelLang.Host.storesOK "checks the type of the storage, not its contents",
+  doc := "Before NumLean 689934b8, AnyBuf.ints took the elements of the semantics, the storage of the C and the \
+    length as independent fields. Now it takes an IntStore: the elements (IntStore.get) and the length \
+    (IntStore.size) are those of the storage; Host.storesOK accepts only the storage the text reads, the device \
+    only 4-byte and 8-byte storage (Ins.devStoresOK). A device storage is a Thunk of the contents with a handle \
+    DevInts c indexed by them, made only by CLBuffer.devInts32/64/U32/U64; the belief of NumLeanOpenCL: a CLBuffer \
+    b holds b.toBuffer."
+  decls := [trusted% KernelLang.AnyBuf.ints "a constructor whose storage a launch reads",
+    trusted% KernelLang.IntStore "the storage: the elements and the length of a buffer of integers",
+    trusted% KernelLang.Host.storesOK "the storage kinds the host text reads",
+    trusted% KernelLang.DevInts "an opaque handle of a device buffer, indexed by its contents",
+    target% CLBuffer.devInts32, target% CLBuffer.devInts64, target% CLBuffer.devIntsU32, target% CLBuffer.devIntsU64,
     target% KernelLang.Host.Compiled.store]
+  status := "closed by NumLean 689934b8, NumLeanOpenCL 4996648 (belief: a CLBuffer holds its toBuffer)"
 
 /-- The integers of the semantics have no bound; the C has 32 or 64 bits. -/
 def machineIntegers : Gap where
@@ -111,6 +140,23 @@ def wideBuild : Gap where
     trusted% KernelLang.Host.cpuSupports "asks the CPU, in C",
     target% KernelLang.Host.Compiled.store]
 
+/-- The tuning tables are one opaque constant whose value depends on the environment. -/
+def tuningTables : Gap where
+  id := "tuning-tables"
+  claim := "Host.Tuning.current, one constant for the logic, has one value"
+  kind := "configuration"
+  doc := "The real TensorRingOps of Float32 and Float64 is a dispatch between NumLean's loops and the compiled \
+    kernels, decided by Host.Tuning.current: tables read when a program starts, or when the interpreter of Lean \
+    loads the library, from NUMLEAN_TUNING_HOST or NUMLEAN_TUNING. The two branches round differently, and only \
+    the rounding laws are promised, so within one process nothing is contradicted. But the constant is one constant \
+    for the logic and its value is chosen by the environment of each process: two modules elaborated under two \
+    settings prove different values of one term by native_decide. The complex scalars, the scatter-add and the \
+    copies dispatch on the same tables and are proved equal to NumLean's loops: there the bits must not move."
+  decls := [trusted% KernelLang.Host.Tuning.current "an initialize: read from the environment, opaque for the logic",
+    trusted% KernelLang.Host.tensorRingOpsAuto32 "the instance of Float32: a dispatch on the tables",
+    trusted% KernelLang.Host.Cx.tensorRingOpsAuto32 "the code of the instance of Complex32 (@[csimp]: equal to the loops)",
+    target% KernelLang.Host.Compiled.store]
+
 /-- The bytes of a float are written by `memcpy`. -/
 def floatBytes : Gap where
   id := "float-bytes"
@@ -118,19 +164,22 @@ def floatBytes : Gap where
   kind := "attached code"
   doc := "Bytes.writeFloat and writeFloat32 are logically the little-endian bytes of x.toBits; core's toBits gives \
     one NaN for every NaN. The compiled bodies memcpy the float, which keeps the sign and the payload of a NaN. \
-    The docstring says the logic canonicalises and the run time does not; the bytes can be read back raw \
-    (Bytes.readUInt64, ByteArray.get)."
+    NumLean documents this as a belief that remains (515d99fe: canonicalising costs 10 to 60 percent in write-bound \
+    loops) and pins it in Tests/Storage/CompiledAgreement.lean; the bytes can be read back raw (Bytes.readUInt64)."
   decls := [target% Bytes.writeFloat, target% Bytes.writeFloat32, target% Bytes.readUInt64, target% Bytes.readUInt32]
+  status := "belief (NumLean 515d99fe)"
 
-/-- An element size with no law. -/
+/-- An element size with no law. Closed: `nUSize_eq`. -/
 def elementSize : Gap where
   id := "element-size"
   claim := "The element size the compiled reads of a Buffer multiply by is the size of an element"
   kind := "believed data"
-  doc := "ByteRepr has a field nUSize, the size of an element as a machine word, which the compiled reads and \
-    bounds tests of Buffer use. Its docstring: data with no law; instances keep the default. Nothing checks it."
-  decls := [trusted% ByteRepr.nUSize "a field without a law that compiled code believes",
+  doc := "ByteRepr.nUSize, the element size of the compiled reads and bounds tests of Buffer, was data without a law. \
+    Since NumLean 515d99fe it has the law nUSize_eq : nUSize = Bytes.wordOf n, so an instance with another value \
+    does not elaborate."
+  decls := [trusted% ByteRepr.nUSize "a field with the law nUSize_eq",
     target% Buffer.getD, trusted% Buffer.get "compiled through ByteRepr.ureadElem, at the offset i * nUSize"]
+  status := "closed by NumLean 515d99fe"
 
 /-- A storage is believed to be in memory. -/
 def storageInMemory : Gap where
@@ -138,18 +187,20 @@ def storageInMemory : Gap where
   claim := "Every storage has fewer elements than a machine word addresses"
   kind := "attached code"
   doc := "fitsWord is logically size < USize.size / 2 and at run time true, because a storage in memory is smaller. \
-    ArrayType is an open class: a lawful instance can stand for a storage without memory, of any size. The \
-    compiled reads of tensors (Tensor.getImpl, readBlock, the strided loops) compute offsets in USize under the \
-    same belief."
+    ArrayType is an open class: a lawful instance can stand for a storage without memory, of any size. NumLean \
+    documents this as a belief that remains (515d99fe: an exact test breaks about 50 code-generation pins)."
   decls := [target% fitsWord, trusted% ArrayType "an open class; its storage is believed to be in memory"]
+  status := "belief (NumLean 515d99fe)"
 
-/-- A loop believed to stay in its range. -/
+/-- A loop believed to stay in its range. Closed: the run-time body tests its range. -/
 def writeFlatRange : Gap where
   id := "write-flat-range"
   claim := "HasFlatRepr.writeFlat writes only the positions its logical body writes"
   kind := "attached code"
-  doc := "The logical body skips a position past the block function's domain or past the storage; the compiled \
-    loop (writeFlatImpl) does not test either, because its callers stay in range. The definition is public."
+  doc := "The logical body skips a position past the block function's domain or past the storage. Before NumLean \
+    515d99fe the compiled loop did not test either; now it tests j <= n and off + j <= size once per block and runs \
+    the logical body otherwise."
   decls := [target% HasFlatRepr.writeFlat]
+  status := "closed by NumLean 515d99fe"
 
 end NumLeanNativeFalse.Gaps

@@ -95,7 +95,7 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln e; return 2
   let tests := NumLeanNativeFalse.all ++ Misconfigured.tests
   if let some name := c.child then
-    match tests.find? (·.name == name) with
+    match (tests ++ NumLeanNativeFalse.hidden).find? (·.name == name) with
     | some t => return ← runChild t
     | none => IO.eprintln s!"no test {name}"; return 2
   let tests := match c.only with
@@ -150,11 +150,11 @@ def main (args : List String) : IO UInt32 := do
     | none => s!"results/{Report.slug machine}.json"
   unless file == "-" do
     let j := Json.mkObj [
-      ("format", 4),
+      ("format", 5),
       ("arguments", Json.mkObj [("timeout", c.timeout), ("only", c.only.getD "")]),
       ("environment", envJ),
       ("gaps", Json.arr ((tests.map (·.gap)).foldl (fun (acc : List Gap) g => if acc.any (·.id == g.id) then acc else acc ++ [g]) [] |>.toArray.map fun g =>
-        Json.mkObj [("id", g.id), ("claim", g.claim), ("kind", g.kind), ("doc", g.doc),
+        Json.mkObj [("id", g.id), ("claim", g.claim), ("kind", g.kind), ("doc", g.doc), ("status", g.status),
           ("declarations", Json.arr (g.decls.toArray.map fun d => Json.mkObj [
             ("name", toString d.name), ("trusted", d.kind), ("module", toString d.module), ("line", d.line),
             ("runtime_body", d.impl.map toString |>.getD ""), ("runtime_body_module", toString d.implModule),

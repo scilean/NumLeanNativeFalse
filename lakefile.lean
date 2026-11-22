@@ -12,13 +12,12 @@ package NumLeanNativeFalse where
   -- A result file records them (`NumLeanNativeFalse.Report.compileFlags`): keep the two in step.
   moreLeancArgs := #["-mfma", "-ffp-contract=off"]
 
--- NumLean at the commit NumLeanOpenCL's `kernel-port` is built on (`a75bfca7`: master `2a7cb368` and
--- `KernelOps.runNewCovered`). Required here, before NumLeanOpenCL, because NumLeanOpenCL requires NumLean from a local
--- path (`../NumLean-kp-stable`) until that branch is merged: the root's requirement wins.
-require NumLean from git "git@github.com:scilean/NumLean.git" @ "a75bfca74ac4cd81af9df7fdbecf409dab71cabc"
+-- NumLean `master` at 689934b8 (the kernel hardening), the commit NumLeanOpenCL requires. The tests import NumLean
+-- directly, so it is required here too, at the same commit.
+require NumLean from git "git@github.com:scilean/NumLean.git" @ "689934b83303f55e7a5f4ff91b07a5513914c21e"
 
--- The OpenCL backend: NumLean's kernel language launched on a device (`kernel-port`).
-require NumLeanOpenCL from git "git@github.com:scilean/NumLeanOpenCL.git" @ "kernel-port"
+-- The OpenCL backend: NumLean's kernel language launched on a device (`main` at 4996648, the device hardening).
+require NumLeanOpenCL from git "git@github.com:scilean/NumLeanOpenCL.git" @ "49966488721852acfe02f9cca864e077d69268dd"
 
 /-- The native library of NumLeanOpenCL (built in its package), for executables. -/
 def nativeLinkArgs : Array String :=

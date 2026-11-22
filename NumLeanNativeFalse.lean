@@ -3,10 +3,14 @@ import NumLeanNativeFalse.Host.Forged
 import NumLeanNativeFalse.Storage
 import NumLeanNativeFalse.Device.Launch
 import NumLeanNativeFalse.Device.Scalar
+import NumLeanNativeFalse.Device.LibOps
 import NumLeanNativeFalse.Host.Printed
 import NumLeanNativeFalse.Host.Config
 import NumLeanNativeFalse.Host.Integers
 import NumLeanNativeFalse.Host.Fuzz
+import NumLeanNativeFalse.Host.Tuning
+import NumLeanNativeFalse.Host.Cert
+import NumLeanNativeFalse.Host.LibOps
 
 /-!
 # NumLeanNativeFalse: every test
@@ -21,8 +25,11 @@ namespace NumLeanNativeFalse
 def Test.onDevice (t : Test) : Bool := t.name.startsWith "device/" || t.name.startsWith "CLFloat32/"
 
 def all : List Test :=
-  Printed.tests ++ Integers.tests ++ Fuzz.tests ++ Config.tests ++ Forged.tests ++ Storage.tests ++
-    DevicePrinted.tests ++ DeviceLaunch.tests ++ DeviceScalar.tests
+  Printed.tests ++ CertRoute.tests ++ LibOps.tests ++ Integers.tests ++ Fuzz.tests ++ Config.tests ++ Forged.tests ++ Storage.tests ++
+    Tuning.tests ++ Alias.tests ++ DevicePrinted.tests ++ DeviceLaunch.tests ++ DeviceLibOps.tests ++ DeviceScalar.tests
+
+/-- Tests that other tests run in processes of their own (`--child`), not in the list. -/
+def hidden : List Test := Tuning.hidden ++ Alias.hidden
 
 /-- What Lean's attributes show as trusted in NumLean and NumLeanOpenCL. -/
 def inventory : Array Trusted := inventory% NumLean NumLeanOpenCL

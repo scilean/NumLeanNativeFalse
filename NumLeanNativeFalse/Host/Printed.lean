@@ -13,7 +13,7 @@ Two kernels of the earlier tests, a gather along a loop and nested loops whose i
 here: `Kernel.bound` gives them no bound, and the attribute refuses a kernel no launch of which could run the C.
 
 * Layer 0: integers, loops, small arrays, sharing of subexpressions, literals, the arguments of a launch, and a
-  primitive of the kernel language made by a user (`FnSpec`, whose C text is printed verbatim);
+  primitive of the kernel language made by a user (refused since NumLean `689934b8`);
 * layers 1 to 4: one real operation per kernel, on floats of every kind, at `Float32` and `Float64`. Both sides
   run on the same CPU and call the same C library, so even `exp`, `log`, `sin`, `cos` are expected to agree: a
   difference there is the C compiler's (a call it replaced, two calls it merged, a vector library), not IEEE's.
@@ -114,19 +114,36 @@ def params62 {R : Type} {Rt : {r : Rank} → Shape r → Type} [SmallTensorOps R
   | 0 => ()
   | n + 1 => ((if n == 0 then 7 else 0 : Int), params62 n)
 
-/-! ### A primitive of the kernel language, made by a user -/
+/-! ### A primitive of the kernel language, made by a user
 
-/-- **A primitive whose meaning is `1` and whose C text is `0`.** `FnSpec` is a structure with public fields; its
-`prim` is a template that the code generator prints verbatim (`Codegen.primC`). NumLean's code generator lists
-"the text of every primitive, which must compute its spec" as trusted. -/
-def fakeOne : FnSpec [] .real where
+Before NumLean `689934b8` a primitive (`FnSpec`) carried a C template that the code generator printed verbatim, and a
+primitive whose meaning is `1` and whose text is `0` proved `False`. Now a primitive has no text of its own: a
+backend prints only the library's `LibOp`, a primitive claims one only with the proof that its meaning is that
+operation's (`lib_spec`), and `@[kernel_extern]` refuses a kernel that calls any other. -/
+
+/-- A primitive whose meaning is `1`, made by a user (`lib := none`). -/
+def fakeOne : Prim [] .real where
   name := "fakeOne"
   spec := fun _ => 1
-  prim := some "0"
+
+/-- It cannot claim the text of a library operation without its meaning. -/
+example : True := by
+  fail_if_success
+    have : Prim [.real] .real := { name := "fake", spec := fun _ => 1, lib := some .tanh }
+  trivial
 
 /-- `out[i] = fakeOne()`. -/
-@[kernel_extern] def callFake : ElemKernel .real :=
+def callFake : ElemKernel .real :=
   { sig := { params := [], bufs := [.real] }, body := .ret (.call fakeOne (fun i => i.elim0)) }
+
+#guard callFake.toKernel.codegenIssues ==
+  ["a call of the primitive `fakeOne`, which is not one of NumLean's library (`LibOp`): no backend prints it"]
+
+/--
+error: kernel_extern: `NumLeanNativeFalse.Printed.callFake` cannot be compiled to C on the host. It has: a call of the primitive `fakeOne`, which is not one of NumLean's library (`LibOp`): no backend prints it.
+-/
+#guard_msgs in
+attribute [kernel_extern] callFake
 
 /-! ## Layers 1 to 4: one real operation per kernel -/
 
@@ -254,9 +271,10 @@ def tests : List Test := [
     (the boxed calling convention of a closure, which the interpreter of native_decide uses)." fun _ => do
     return launch p32 manyParams.host32 (params62 62) (AnyBuf.ofTensor (marks p32 16), ()) [16] (vec 16 fun _ => 0),
   mk here% "user-primitive" .plumbing Gaps.userPrimitive
-    "A primitive of the kernel language made with the public structure FnSpec: its meaning is 1 and its C text \
-    is 0. The code generator prints the text verbatim." (certified := some "Certified.UserPrimitive") fun _ => do
-    return launch p32 callFake.host32 () (AnyBuf.ofTensor (marks p32 4), ()) [4] (vec 4 fun _ => 0),
+    "A primitive made by a user (Prim with lib := none) whose meaning is 1: Kernel.codegenIssues names it and \
+    @[kernel_extern] refuses the kernel. Before NumLean 689934b8 its C text was printed verbatim."
+    (rejectedAtBuild "@[kernel_extern] on a kernel that calls a user primitive (#guard_msgs); a primitive that \
+      claims the text of tanh without its meaning (fail_if_success)"),
   mk here% "add" .exactCore Gaps.printedC "x + y in a compiled kernel, on floats of every kind, against the semantics." fun _ => both addK addK.host32 addK.host64 rfl rfl,
   mk here% "sub" .exactCore Gaps.printedC "x - y in a compiled kernel, on floats of every kind, against the semantics." fun _ => both subK subK.host32 subK.host64 rfl rfl,
   mk here% "mul" .exactCore Gaps.printedC "x * y in a compiled kernel, on floats of every kind, against the semantics." fun _ => both mulK mulK.host32 mulK.host64 rfl rfl,

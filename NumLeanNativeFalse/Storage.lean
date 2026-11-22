@@ -8,7 +8,9 @@ NumLean stores scalars as bytes (`Buffer`, `ByteRepr`) and addresses storage wit
 run-time bodies here are C (`Storage/Internal/Native.lean`) or `unsafe` Lean, each sound under an assumption
 stated in its docstring. The assumptions are about NumLean's own storage; the classes `ByteRepr` and
 `ArrayType` are open, and a lawful instance of a user can break them. No floating-point arithmetic is involved:
-every refutation here is layer 0.
+every refutation here is layer 0. Since NumLean `515d99fe` the element size has a law and `writeFlat` tests its
+range (their tests now check that); the bytes of a NaN and `fitsWord` are documented beliefs, and their tests show
+where they end.
 
 Each test computes the logical body with a plain copy of it (ordinary Lean, compiled as written) and compares.
 -/
@@ -54,10 +56,15 @@ structure B where
   v : UInt8
   deriving DecidableEq, Repr, Inhabited
 
-/-- **A `ByteRepr` of `B` with `nUSize := 0`**: every field that has a law is the one of `UInt8`; `nUSize`, "data
-with no law" by its docstring, is the element size that the compiled reads of `Buffer` multiply by. -/
-instance instByteReprB : ByteRepr B 1 :=
-  { ByteRepr.ofEquiv B.v B.mk (fun _ => rfl) with nUSize := 0 }
+/-- **A `ByteRepr` of `B` with `nUSize := 0`** no longer elaborates: `nUSize`, the element size that the compiled
+reads of `Buffer` multiply by, has the law `nUSize_eq` (NumLean `515d99fe`). -/
+example : True := by
+  fail_if_success
+    have : ByteRepr B 1 := { ByteRepr.ofEquiv B.v B.mk (fun _ => rfl) with nUSize := 0 }
+  trivial
+
+/-- The lawful `ByteRepr` of `B` (the positive control of the example above: the same without `nUSize := 0`). -/
+instance instByteReprB : ByteRepr B 1 := ByteRepr.ofEquiv B.v B.mk (fun _ => rfl)
 
 def twoBytes : Buffer B := Buffer.ofArray #[⟨1⟩, ⟨2⟩]
 
@@ -107,7 +114,7 @@ round trip, and `size` given with its proof (so it need not build the array). -/
 memory. -/
 instance instArrayTypeLazy : ArrayType Nat Unit :=
   arrayTypeOfEquiv (fun n => Array.replicate n ()) Array.size
-    (fun a => by ext i h₁ h₂ <;> simp)
+    (fun a => by ext i h₁ h₂; simp)
     (fun n => by simp) id (fun n => by simp)
 
 /-! ### A block written past its function -/
@@ -143,14 +150,16 @@ def tests : List Test := [
     let x := negNaN32 ()
     return natOutcome (specBytes32 x) (compiledBytes32 x) "the 4 bytes",
   mk here% "element-size-field" Gaps.elementSize (target% Buffer.getD) ``Buffer.getD
-    "A ByteRepr of a one-byte structure whose fields with laws are UInt8's and whose nUSize (the element size \
-    the compiled reads multiply by, documented as data with no law) is 0. A Buffer of the bytes 1 and 2: getD at \
-    1 is 2 logically; the compiled bounds test divides the byte size by 0."
-    (certified := some "Certified.ElementSize") fun _ => do
+    "A ByteRepr of a one-byte structure whose nUSize (the element size the compiled reads multiply by) is 0 no \
+    longer elaborates (the law nUSize_eq, NumLean 515d99fe); the lawful one, a Buffer of the bytes 1 and 2 read \
+    by getD at 1 and 2." fun _ => do
     let r := twoBytes.getD 1 ⟨0⟩
-    return natOutcome 2 r.v.toNat "getD 1",
+    let r2 := twoBytes.getD 2 ⟨9⟩
+    return if r.v.toNat == 2 && r2.v.toNat == 9 then .holds "rejected when the package is built: nUSize := 0 \
+      (fail_if_success); getD 1 = 2, getD 2 = default"
+      else .refuted s!"getD 1 = {r.v.toNat}, getD 2 = {r2.v.toNat}",
   mk here% "element-size-field/get" Gaps.elementSize (target% Buffer.getD) ``Buffer.getD
-    "The same Buffer read by get! at 1: the compiled read is at the byte offset 1 * nUSize = 0." fun _ => do
+    "The lawful Buffer of the bytes 1 and 2 read by get! at 1: the compiled read is at the byte offset 1 * nUSize." fun _ => do
     let r := twoBytes.get! 1
     return natOutcome 2 r.v.toNat "get! 1",
   mk here% "lazy-storage/fits-word" Gaps.storageInMemory (target% fitsWord) ``lt_usize_size_half_of_fitsWord
@@ -163,9 +172,8 @@ def tests : List Test := [
     return if spec == got then .holds "fitsWord 2^64" else .refuted s!"fitsWord 2^64: specification {spec}, compiled {got}",
   mk here% "write-flat-past-function" Gaps.writeFlatRange (target% HasFlatRepr.writeFlat) ``HasFlatRepr.writeFlat
     "HasFlatRepr.writeFlat of a block function on Fin 1 into an Array of three zeros, asked for two positions: \
-    logically the position past the function is skipped; the compiled loop calls the function there (at a Fin 1 \
-    whose value is 1) and stores the result."
-    (certified := some "Certified.WriteFlat") fun _ => do
+    logically the position past the function is skipped. Before NumLean 515d99fe the compiled loop called the \
+    function there (at a Fin 1 whose value is 1) and stored the result; now it tests its range." fun _ => do
     let ks : Array Float := #[0, 0, 0]
     return compare64 (writeFlatSpec g1 ks 0 2) (HasFlatRepr.writeFlat g1 ks 0 2) "three entries"]
 

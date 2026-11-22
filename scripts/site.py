@@ -65,6 +65,7 @@ def load():
             if g["id"] not in gaps:
                 gaps[g["id"]] = {
                     "id": g["id"], "claim": g.get("claim", ""), "kind": g.get("kind", ""), "doc": g.get("doc", ""),
+                    "status": g.get("status", "open"),
                     "decls": [{
                         "name": x.get("name", ""), "trusted": x.get("trusted", ""),
                         "url": module_link(x.get("module", ""), x.get("line", 0), revs),
@@ -521,13 +522,13 @@ function declList(g) {
 
 function showGap(g) {
   const d = $("detail"); d.replaceChildren(); d.hidden = false;
-  const head = el("div", "head"); head.append(el("span", "mono", g.id), el("span", "note", g.kind));
+  const head = el("div", "head"); head.append(el("span", "mono", g.id), el("span", "note", g.kind), el("span", "note", g.status || "open"));
   d.append(head, el("p", "doc", g.claim + "."), el("p", "doc note", g.doc), declList(g));
 }
 
 function drawGaps() {
   const table = $("gaps"); table.replaceChildren(); const shown = shownRuns();
-  const head = el("tr"); for (const h of ["What is believed", "Kind", "Tests", "Refuted in the " + shown.length + " runs shown"]) head.append(el("th", null, h));
+  const head = el("tr"); for (const h of ["What is believed", "Kind", "Status", "Tests", "Refuted in the " + shown.length + " runs shown"]) head.append(el("th", null, h));
   const thead = el("thead"); thead.append(head); const tbody = el("tbody");
   for (const g of Object.values(DATA.gaps)) {
     const ts = DATA.tests.filter(t => t.gap === g.id);
@@ -545,7 +546,7 @@ function drawGaps() {
     if (!hard && !soft && !stuck) w.append(pill(shown.length ? "holds" : "", 0));
     v.append(w);
     const n = el("td", "m", ts.length); n.style.fontFamily = "var(--mono)";
-    tr.append(c, el("td", "kind", g.kind), n, v); tbody.append(tr);
+    tr.append(c, el("td", "kind", g.kind), el("td", "kind", g.status || "open"), n, v); tbody.append(tr);
   }
   table.append(thead, tbody);
 }

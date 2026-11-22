@@ -20,8 +20,8 @@ open NumLean NumLean.KernelLang NumLean.Tensor NumLeanNativeFalse.Gen NumLeanNat
 
 def mk (loc name : String) (layer : Layer) (gap : Gap) (doc : String) (run : Unit → IO Outcome)
     (certified : Option String := none) : Test :=
-  { name := s!"device/{name}", target := target% KernelLang.runCL,
-    breaks := some (theorem% KernelLang.KernelOps.run_eq), layer, gap, doc, run, loc, certified }
+  { name := s!"device/{name}", target := target% KernelLang.launchCL,
+    breaks := some (theorem% KernelLang.KernelOps.launch_eq), layer, gap, doc, run, loc, certified }
 
 /-- Two kernels whose integers have no bound (the host attribute refuses them): on a device they run the
 semantics on device tensors. -/
@@ -126,6 +126,16 @@ def both (k : ElemKernel .real) (h : k.sig.bufs = [.real, .real]) (hp : k.sig.pa
     return cases [("Float32", r32), ("Float64", onDevice64 k (hp ▸ ()) ins64 [n] s!"Float64, {n} values")]
   else return r32
 
+/-- A kernel of two buffers of reals at both precisions against its semantics on the device scalars (`devFn`). -/
+def bothSem (k : ElemKernel .real) (h : k.sig.bufs = [.real, .real]) (hp : k.sig.params = []) : IO Outcome := do
+  let n := 1024
+  let ins32 : Ins Float32 k.sig.bufs := h ▸ ((AnyBuf.ofTensor (floats32 n 1), AnyBuf.ofTensor (floats32 n 2), ()) : Ins Float32 [.real, .real])
+  let ins64 : Ins Float k.sig.bufs := h ▸ ((AnyBuf.ofTensor (floats64 n 1), AnyBuf.ofTensor (floats64 n 2), ()) : Ins Float [.real, .real])
+  let r32 := onDeviceSem32 k (hp ▸ ()) ins32 [n] s!"Float32, {n} values"
+  if ← hasFp64 then
+    return cases [("Float32", r32), ("Float64", onDeviceSem64 k (hp ▸ ()) ins64 [n] s!"Float64, {n} values")]
+  else return r32
+
 def tests : List Test := [
   mk here% "copy" .plumbing Gaps.deviceText "Copies an array on the device and checks that every entry arrives \
     unchanged: the control for everything else." fun _ => do
@@ -143,9 +153,9 @@ def tests : List Test := [
   mk here% "many-arguments" .plumbing Gaps.refusedLaunch "A kernel with 62 integer parameters: more arguments than an \
     OpenCL launch takes, unless the driver packs them (packText: vectors of 16)." fun _ => do
     return onDevice32 manyParams (params62 62) (AnyBuf.ofTensor (marks p32 16), ()) [16],
-  mk here% "user-primitive" .plumbing Gaps.userPrimitive "The primitive made with the public FnSpec whose meaning is 1 \
-    and whose C text is 0, on the device: the OpenCL printer prints the same template."
-    (certified := some "Certified.DeviceUserPrimitive") fun _ => do
+  mk here% "user-primitive" .plumbing Gaps.userPrimitive "A primitive made by a user (Prim with lib := none) whose \
+    meaning is 1, on the device: no backend prints it (Kernel.codegenIssues), so the launch runs the semantics. \
+    Before NumLean 689934b8 the OpenCL printer printed its template, 0." fun _ => do
     return onDevice32 callFake () (AnyBuf.ofTensor (marks p32 4), ()) [4],
   mk here% "add" .exactCore Gaps.deviceText "x + y in a kernel on the device, on floats of every kind." fun _ => both Printed.addK rfl rfl,
   mk here% "sub" .exactCore Gaps.deviceText "x - y in a kernel on the device, on floats of every kind." fun _ => both Printed.subK rfl rfl,
@@ -158,11 +168,14 @@ def tests : List Test := [
   mk here% "div" .claimed Gaps.deviceText "x / y in a kernel on the device: correctly rounded only on a device that \
     says so." fun _ => both Printed.divK rfl rfl,
   mk here% "sqrt" .claimed Gaps.deviceText "sqrt x in a kernel on the device." fun _ => both Printed.sqrtK rfl rfl,
-  mk here% "exp" .unspecified Gaps.deviceScalar "exp x in a kernel on the device against the host's." fun _ => both Printed.expK rfl rfl,
-  mk here% "log" .unspecified Gaps.deviceScalar "log x in a kernel on the device against the host's." fun _ => both Printed.logK rfl rfl,
-  mk here% "sin" .unspecified Gaps.deviceScalar "sin x in a kernel on the device against the host's." fun _ => both Printed.sinK rfl rfl,
-  mk here% "cos" .unspecified Gaps.deviceScalar "cos x in a kernel on the device against the host's." fun _ => both Printed.cosK rfl rfl] ++
-  ((List.range 4).map fun c =>
+  mk here% "exp" .plumbing Gaps.deviceFn "exp x in a kernel on the device against the semantics on the device \
+    scalars, whose exp is the device's (devFn .exp, evaluated by a scalar kernel): one function, two contexts." fun _ => bothSem Printed.expK rfl rfl,
+  mk here% "log" .plumbing Gaps.deviceFn "log x in a kernel on the device against devFn .log of the device scalars." fun _ => bothSem Printed.logK rfl rfl,
+  mk here% "sin" .plumbing Gaps.deviceFn "sin x in a kernel on the device against devFn .sin of the device scalars." fun _ => bothSem Printed.sinK rfl rfl,
+  mk here% "cos" .plumbing Gaps.deviceFn "cos x in a kernel on the device against devFn .cos of the device scalars." fun _ => bothSem Printed.cosK rfl rfl,
+  mk here% "sin-cos" .plumbing Gaps.deviceFn "sin x + cos x * y in a kernel on the device: a compiler may merge the \
+    two calls into one sincos; the semantics calls devFn .sin and devFn .cos." fun _ => bothSem Printed.sinCosK rfl rfl] ++
+((List.range 4).map fun c =>
     mk here% s!"random-kernels/{1 + 50 * c}" .plumbing Gaps.deviceText
       s!"Fifty random float-free kernels from seed {1 + 50 * c} (integer arithmetic, branches, loops, loads through a \
       buffer of integers), each over twelve pairs of parameters at the edges of the machine integers, on the device \

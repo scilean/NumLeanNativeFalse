@@ -126,6 +126,10 @@ structure Gap where
   doc : String
   /-- The declarations involved. -/
   decls : List Target
+  /-- Where the gap stands: `open` (believed, attacked), `belief` (documented by the library as a remaining
+  belief, the attacks show where it ends), or `closed by <repository> <commit>` (the bad input no longer
+  elaborates or now agrees; its tests check that). -/
+  status : String := "open"
   deriving Inhabited
 
 /-- One test. -/
@@ -231,6 +235,17 @@ elab "here%" : term => do
     | none => 0
   return toExpr s!"{path}:{line}"
 
+/-- `atBuild% e`: the value of `e : List (String × UInt64)` computed by the interpreter of Lean when this is
+elaborated, as a literal. The interpreter runs the compiled code of the libraries it loads (a precompiled library:
+the code that `#eval` and `native_decide` run), so a test can compare it with the same value in the runner. -/
+elab "atBuild% " t:term : term => do
+  let ty := mkApp (mkConst ``List [0]) (mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``String) (mkConst ``UInt64))
+  let e ← Term.elabTermEnsuringType t ty
+  Term.synthesizeSyntheticMVarsNoPostponing
+  let e ← instantiateMVars e
+  let v ← unsafe evalExpr (List (String × UInt64)) ty e
+  return toExpr v
+
 /-! ### Observations
 
 A real is observed by its bits, `toBits`: core Lean's `Float32.toBits` and `Float.toBits` give one NaN for every
@@ -259,6 +274,12 @@ def compareBy {α κ : Type} [BEq κ] (key : α → κ) (fmt : α → String) (s
 def compare32 (spec compiled : Array Float32) (what : String := "") : Outcome := compareBy bits32 show32 spec compiled what
 /-- Bit for bit, `Float`. -/
 def compare64 (spec compiled : Array Float) (what : String := "") : Outcome := compareBy bits64 show64 spec compiled what
+
+/-- **A test that runs when the package is built**: an input the library must reject (`fail_if_success`,
+`#guard_msgs` next to the test). The module builds only if the input is rejected, so the test holds wherever the
+package was built. -/
+def rejectedAtBuild (what : String) : Unit → IO Outcome :=
+  fun _ => pure (.holds s!"rejected when the package is built: {what}")
 
 /-- The first refutation of a list of outcomes, else the first error, else `holds` with the count. -/
 def Outcome.all (os : List (String × Outcome)) : Outcome :=

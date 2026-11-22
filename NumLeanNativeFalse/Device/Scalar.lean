@@ -3,10 +3,13 @@ import NumLeanNativeFalse.Device.Printed
 /-!
 # The device scalar `CLFloat32` against the host's
 
-* **Logical body**: the operation of the host `Float32` (`CLFloat32` is logically the host scalar).
-* **Run-time body**: on scalars that are on the device, one device kernel.
-* **Theorems a difference refutes**: `CLFloat32.toHost_add`, `toHost_exp`, …: reading back commutes with the
-  operation. Each holds by unfolding the logical body.
+* **Logical body**: for `+ - * /`, `sqrt`, `abs`, negation the operation of the host `Float32` (`CLFloat32` is
+  logically the host scalar); since NumLeanOpenCL `4996648`, for the elementary functions (`exp`, `log`, `sin`, …)
+  the device's own function `devFn f`, opaque, with no law.
+* **Run-time body**: on scalars that are on the device, one device kernel; on host operands of an elementary
+  function, one device kernel too (`devApply`).
+* **Theorems a difference refutes**: `CLFloat32.toHost_add`, …: reading back commutes with the operation; and
+  `CLFloat32.toHost_exp`, …: reading back is `devFn f`, one function.
 
 The operands are elements of a device tensor, so that they are on the device.
 -/
@@ -18,7 +21,7 @@ open NumLean NumLean.KernelLang NumLean.Tensor
 def mk (loc name : String) (layer : Layer) (target : Target) (breaks : Lean.Name) (doc : String)
     (run : Unit → IO Outcome) : Test :=
   { name := s!"CLFloat32/{name}", target, breaks := some breaks, layer, gap := Gaps.deviceScalar, doc, run, loc,
-    certified := if name == "exp" then some "Certified.DeviceExp" else none }
+    certified := none }
 
 def count : Nat := 2048
 
@@ -60,38 +63,24 @@ def tests : List Test :=
     mk here% "sqrt" .claimed (target% NumLean.CLFloat32.sqrt) (theorem% NumLean.CLFloat32.toHost_sqrt)
       "Computes sqrt on numbers that live on the GPU and reads the result back, against the same operation on the CPU. NumLean's theorems treat the two as identical, and for this operation the standards agree."
       fun _ => unary (CLFloat32.sqrt) (Float32.sqrt),
-    mk here% "exp" .unspecified (target% NumLean.CLFloat32.exp) (theorem% NumLean.CLFloat32.toHost_exp)
-      "Computes exp of a number that lives on the GPU and reads the result back, against exp on the CPU (the C library's). NumLean's theorems treat the two as identical; GPUs and C libraries usually differ in the last bit."
-      fun _ => unary (CLFloat32.exp) (Float32.exp),
-    mk here% "log" .unspecified (target% NumLean.CLFloat32.log) (theorem% NumLean.CLFloat32.toHost_log)
-      "Computes log of a number that lives on the GPU and reads the result back, against log on the CPU (the C library's). NumLean's theorems treat the two as identical; GPUs and C libraries usually differ in the last bit."
-      fun _ => unary (CLFloat32.log) (Float32.log),
-    mk here% "sin" .unspecified (target% NumLean.CLFloat32.sin) (theorem% NumLean.CLFloat32.toHost_sin)
-      "Computes sin of a number that lives on the GPU and reads the result back, against sin on the CPU (the C library's). NumLean's theorems treat the two as identical; GPUs and C libraries usually differ in the last bit."
-      fun _ => unary (CLFloat32.sin) (Float32.sin),
-    mk here% "cos" .unspecified (target% NumLean.CLFloat32.cos) (theorem% NumLean.CLFloat32.toHost_cos)
-      "Computes cos of a number that lives on the GPU and reads the result back, against cos on the CPU (the C library's). NumLean's theorems treat the two as identical; GPUs and C libraries usually differ in the last bit."
-      fun _ => unary (CLFloat32.cos) (Float32.cos),
-    mk here% "tan" .unspecified (target% NumLean.CLFloat32.tan) (theorem% NumLean.CLFloat32.toHost_tan)
-      "Computes tan of a number that lives on the GPU and reads the result back, against tan on the CPU (the C library's). NumLean's theorems treat the two as identical; GPUs and C libraries usually differ in the last bit."
-      fun _ => unary (CLFloat32.tan) (Float32.tan),
-    mk here% "sinh" .unspecified (target% NumLean.CLFloat32.sinh) (theorem% NumLean.CLFloat32.toHost_sinh)
-      "Computes sinh of a number that lives on the GPU and reads the result back, against sinh on the CPU (the C library's). NumLean's theorems treat the two as identical; GPUs and C libraries usually differ in the last bit."
-      fun _ => unary (CLFloat32.sinh) (Float32.sinh),
-    mk here% "cosh" .unspecified (target% NumLean.CLFloat32.cosh) (theorem% NumLean.CLFloat32.toHost_cosh)
-      "Computes cosh of a number that lives on the GPU and reads the result back, against cosh on the CPU (the C library's). NumLean's theorems treat the two as identical; GPUs and C libraries usually differ in the last bit."
-      fun _ => unary (CLFloat32.cosh) (Float32.cosh),
-    mk here% "tanh" .unspecified (target% NumLean.CLFloat32.tanh) (theorem% NumLean.CLFloat32.toHost_tanh)
-      "Computes tanh of a number that lives on the GPU and reads the result back, against tanh on the CPU (the C library's). NumLean's theorems treat the two as identical; GPUs and C libraries usually differ in the last bit."
-      fun _ => unary (CLFloat32.tanh) (Float32.tanh),
-    mk here% "asin" .unspecified (target% NumLean.CLFloat32.asin) (theorem% NumLean.CLFloat32.toHost_asin)
-      "Computes asin of a number that lives on the GPU and reads the result back, against asin on the CPU (the C library's). NumLean's theorems treat the two as identical; GPUs and C libraries usually differ in the last bit."
-      fun _ => unary (CLFloat32.asin) (Float32.asin),
-    mk here% "acos" .unspecified (target% NumLean.CLFloat32.acos) (theorem% NumLean.CLFloat32.toHost_acos)
-      "Computes acos of a number that lives on the GPU and reads the result back, against acos on the CPU (the C library's). NumLean's theorems treat the two as identical; GPUs and C libraries usually differ in the last bit."
-      fun _ => unary (CLFloat32.acos) (Float32.acos),
-    mk here% "atan" .unspecified (target% NumLean.CLFloat32.atan) (theorem% NumLean.CLFloat32.toHost_atan)
-      "Computes atan of a number that lives on the GPU and reads the result back, against atan on the CPU (the C library's). NumLean's theorems treat the two as identical; GPUs and C libraries usually differ in the last bit."
-      fun _ => unary (CLFloat32.atan) (Float32.atan) ]
+    ] ++
+  [("exp", CLFloat32.exp, CLFn.exp, ``CLFloat32.toHost_exp), ("log", CLFloat32.log, .log, ``CLFloat32.toHost_log),
+   ("sin", CLFloat32.sin, .sin, ``CLFloat32.toHost_sin), ("cos", CLFloat32.cos, .cos, ``CLFloat32.toHost_cos),
+   ("tan", CLFloat32.tan, .tan, ``CLFloat32.toHost_tan), ("sinh", CLFloat32.sinh, .sinh, ``CLFloat32.toHost_sinh),
+   ("cosh", CLFloat32.cosh, .cosh, ``CLFloat32.toHost_cosh), ("tanh", CLFloat32.tanh, .tanh, ``CLFloat32.toHost_tanh),
+   ("asin", CLFloat32.asin, .asin, ``CLFloat32.toHost_asin), ("acos", CLFloat32.acos, .acos, ``CLFloat32.toHost_acos),
+   ("atan", CLFloat32.atan, .atan, ``CLFloat32.toHost_atan)].map fun (name, f, fn, thm) =>
+    { name := s!"CLFloat32/{name}", loc := here%, target := target% NumLean.CLFloat32.devFn, breaks := some thm,
+      layer := .plumbing, gap := Gaps.deviceFn,
+      doc := s!"{name} of device scalars is logically devFn .{name}, the device's function, with no law. It must be one \
+        function: {name} of an operand on the device (a pending result), of the same value as a host operand, and \
+        devFn .{name} itself, read back, give the same bits on {count} operands of every kind.",
+      run := fun _ => do
+        let (x, xa) := operands 1
+        let pending := Array.ofFn fun (i : Fin count) => (OpenCLType.toHost (f (x[i] + 0)) : Float32)
+        let fromHost := Array.ofFn fun (i : Fin count) => (OpenCLType.toHost (f (OpenCLType.toDevice xa[i]!)) : Float32)
+        let direct := xa.map (CLFloat32.devFn fn)
+        return cases [("pending against host operand", compare32 fromHost pending s!"{count} operands"),
+          ("devFn against host operand", compare32 fromHost direct s!"{count} operands")] }
 
 end NumLeanNativeFalse.DeviceScalar
