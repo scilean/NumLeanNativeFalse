@@ -219,7 +219,7 @@ def integers (X : Prec R) {Rs : Type} {Rt : {r : Rank} → Shape r → Type} [RO
     os := os ++ [(s!"emptyRead n={m}", launch X (pick (emptyRead.host32, emptyRead.host64)) () (AnyBuf.ofTensor x, AnyBuf.ofTensor e, ()) [m] (z m))]
   return os
 
-def staged32 : List (String × Outcome) := Id.run do
+def staged32 (_ : Unit) : List (String × Outcome) := Id.run do
   let x := marks p32 3
   let mut os := []
   for r in List.range 12 do
@@ -243,7 +243,7 @@ def tests : List Test := [
   mk here% "staged-constants" .plumbing Gaps.printedC
     "Integer constants of every size written into the text of a kernel (a family, one member per constant), \
     against the semantics." fun _ => do
-    return cases staged32,
+    return cases (staged32 ()),
   mk here% "literals-beyond-range" .plumbing Gaps.printedC
     "Literals too large or too small for a float (1e39, 10^42, 1e-60, 1e-320) inside a kernel: the model's value \
     is infinity or zero (or a subnormal at Float64)." fun _ => do

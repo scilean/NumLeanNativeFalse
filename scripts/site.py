@@ -17,9 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPOS = {
     "NumLeanNativeFalse": ("https://github.com/scilean/NumLeanNativeFalse", None),
     "Certified": ("https://github.com/scilean/NumLeanNativeFalse", None),
-    "NumLeanKernel": ("https://github.com/scilean/NumLeanKernel", "NumLeanKernel"),
-    "NumLeanKernelOpenCL": ("https://github.com/scilean/NumLeanKernel", "NumLeanKernel"),
-    "NumLeanOpenCL": ("https://github.com/scilean/NumLeanOpenCL", "NumLeanOpenCL"),
+    "Misconfigured": ("https://github.com/scilean/NumLeanNativeFalse", None),
     "NumLean": ("https://github.com/scilean/NumLean", "NumLean"),
 }
 DETAIL = 700  # characters of an outcome's detail kept in the page; the result file has all of it
@@ -56,8 +54,8 @@ def load():
     revs = {}
     for rid, d in loaded:
         env = d.get("environment", {})
-        dev, host, build = env.get("device", {}), env.get("host", {}), env.get("build", {})
-        sel = dev.get("selected", [])
+        host, build = env.get("host", {}), env.get("build", {})
+        feats = host.get("cpu_features", [])
         pk = build.get("packages", {})
         if not revs:
             revs = dict(pk)
@@ -73,13 +71,12 @@ def load():
                     } for x in g.get("declarations", [])]}
         runs.append({
             "id": rid,
-            "device": field(sel, "device") or rid,
-            "platform": field(sel, "platform"),
-            "version": field(sel, "version"),
-            "divsqrt": field(sel, "fp32 correctly rounded divide/sqrt"),
-            "maxgroup": field(sel, "max work-group size"),
-            "driver": dev.get("nvidia_driver", ""),
-            "fma": dev.get("NUMLEAN_OPENCL_FMA", ""),
+            # a run is a machine: its CPU, what vectors it has (a kernel's wide build runs on AVX-512), its C library
+            "device": host.get("cpu", "") or rid,
+            "platform": "AVX-512" if "avx512f" in feats else ("AVX2" if "avx2" in feats else ""),
+            "version": host.get("c_library", ""),
+            "features": " ".join(feats),
+            "driver": build.get("leanc", "").split(" (")[0],
             "cpu": host.get("cpu", ""),
             "system": host.get("system", ""),
             "libc": host.get("c_library", "") or host.get("c_library_ldd", ""),
@@ -89,12 +86,10 @@ def load():
             "flags": build.get("flags", ""),
             "rev": build.get("NumLeanNativeFalse", "")[:8],
             "modified": bool(build.get("NumLeanNativeFalse_modified", False)),
-            "kernel": pk.get("NumLeanKernel", "")[:8],
-            "opencl": pk.get("NumLeanOpenCL", "")[:8],
+            "kernel": pk.get("NumLean", "")[:8],
             "numlean": pk.get("NumLean", "")[:8],
             "date": env.get("date", ""),
-            "fuzz": d.get("arguments", {}).get("fuzz", ""),
-            "seed": d.get("arguments", {}).get("seed", ""),
+            "tuning": build.get("NUMLEAN_TUNING_HOST", "") or build.get("NUMLEAN_TUNING", ""),
         })
         for t in d.get("tests", []):
             name = t["name"]
@@ -105,6 +100,9 @@ def load():
                 tests.append({
                     "name": name, "layer": t.get("layer", 0), "layer_name": t.get("layer_name", ""),
                     "doc": t.get("doc", ""), "assumes": t.get("assumes", ""), "gap": t.get("gap", ""),
+                    "certified": t.get("certified", ""),
+                    # "native ⊢ False" without an assumption below layer 4, "differs" otherwise (Basic.refutedLabel)
+                    "soft": bool(t.get("assumes", "")) or t.get("layer", 0) >= 4,
                     "target": t.get("target", ""), "kind": t.get("target_kind", ""), "breaks": t.get("breaks", ""),
                     "body": t.get("runtime_body", ""),
                     "src": src,
@@ -275,16 +273,19 @@ footer code { color: var(--fg); }
     <h1>NumLean<span class="turn">NativeFalse</span></h1>
     <p class="lede">Where the compiled code of NumLean differs from what its theorems say, machine by machine.
       A row is a test, a column is a machine.</p>
-    <p class="lede"><b>Lean's kernel is not affected.</b> A <span class="pill refuted">native ⊢ False</span> means that a proof
-      which trusts this compiled code, through <code>native_decide</code>, can prove <code>False</code>, and that a program
-      computes something its theorems do not describe. Proofs checked by the kernel alone stand.</p>
+    <p class="lede"><b>Lean's kernel is not affected.</b> A <span class="pill refuted">native ⊢ False</span> means that compiled code
+      contradicts a theorem of the library with nothing assumed: a proof which trusts this code, through
+      <code>native_decide</code>, can prove <code>False</code> (a test marked ✓ has one in <code>Certified/</code>), and a
+      program computes something its theorems do not describe. An outlined <span class="pill refuted soft">differs</span>
+      is a disagreement where nobody promised agreement, or under an assumption the test does not prove. Proofs checked by
+      the kernel alone stand.</p>
     <div class="facts" id="facts"></div>
   </header>
 
   <section>
     <h2>Runs</h2>
     <div class="controls">
-      <input type="search" id="q" placeholder="Search device, driver, host, version…" aria-label="Search the runs">
+      <input type="search" id="q" placeholder="Search CPU, C library, compiler, version…" aria-label="Search the runs">
       <span id="facets" class="controls" style="margin:0"></span>
       <label class="check"><input type="checkbox" id="latest"> newest per machine</label>
     </div>
@@ -320,17 +321,17 @@ footer code { color: var(--fg); }
     <section>
       <h2>Layers: what a refutation means</h2>
       <div class="legend">
-        <div><b>L0 plumbing</b><span>No floating-point arithmetic: reals are moved, integers computed, launches set up. A refutation is a bug on every device.</span></div>
-        <div><b>L1 exact core</b><span><code>+ − ×</code>, comparisons, min, max, abs give the host's bits. A refutation is a bug, or a device that does not follow IEEE 754.</span></div>
-        <div><b>L2 claimed</b><span><code>/</code> and sqrt give the host's bits. Expected to fail on a device without correctly rounded division.</span></div>
+        <div><b>L0 plumbing</b><span>No floating-point arithmetic: reals are moved, integers computed, launches set up. A refutation is a bug on every machine.</span></div>
+        <div><b>L1 exact core</b><span><code>+ − ×</code>, comparisons, min, max, abs give the bits of the semantics. A refutation is a bug, or C compiled with flags that break IEEE 754.</span></div>
+        <div><b>L2 correctly rounded</b><span><code>/</code>, sqrt and an unfused <code>a × b + c</code>: correctly rounded on every CPU, broken by contraction.</span></div>
         <div><b>L3 lawful</b><span>Only NumLean's rounding laws, not the bits. No test yet.</span></div>
-        <div><b>L4 unspecified</b><span>exp, log, sin, cos and their kin give the host's bits. A refutation is as much a proof of False as any other, but expected nearly everywhere; shown outlined.</span></div>
+        <div><b>L4 unspecified</b><span>exp, log, sin, cos, the payloads of NaNs: no standard fixes them. A refutation is labelled <i>differs</i>, outlined.</span></div>
       </div>
     </section>
     <section>
       <h2>Trusted declarations and their tests</h2>
       <div class="scroll"><table id="inv"></table></div>
-      <p class="note" style="margin-top:0.6rem">Found by attribute. Not everything trusted has one: a printer whose output a device runs,
+      <p class="note" style="margin-top:0.6rem">Found by attribute. Not everything trusted has one: a printer whose output is compiled and run,
         a string a backend prints, a constructor whose fields the run-time code believes, an attribute of a library that attaches code.
         A gap lists such declarations with <code>trusted%</code>; a declaration counts as tested when a gap with a test names it.</p>
     </section>
@@ -338,30 +339,33 @@ footer code { color: var(--fg); }
 
   <footer>
     Add your machine: run <code>lake exe nativefalse</code> and open a pull request with the file it writes under
-    <code>results/</code>. All NaNs count as one value. An outlined <span class="pill refuted soft">native ⊢ False</span>
-    is a refutation in layer 4, where nobody expected agreement.
+    <code>results/</code>. A value is compared by its <code>toBits</code>, which in core Lean is one NaN for every NaN.
+    A refutation found by the runner is of the compiled program; <code>native_decide</code> runs the interpreter, so only a
+    module of <code>Certified/</code> that builds is the proof.
   </footer>
 </div>
 <div id="tip" hidden></div>
 
 <script>
 const DATA = /*DATA*/;
+const REPO = "https://github.com/scilean/NumLeanNativeFalse";
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const WORD = { holds: "holds", refuted: "native ⊢ False", timeout: "timeout", crashed: "crashed", error: "error", skipped: "skipped" };
 const ORDER = ["refuted", "timeout", "crashed", "error", "holds", "skipped"];
 const outcome = (t, r) => { const c = (DATA.cells[t.name] || {})[r.id]; return c ? c[0] : ""; };
 const detailOf = (t, r) => { const c = (DATA.cells[t.name] || {})[r.id]; return c ? c[1] : ""; };
-const pill = (o, layer, n) => {
-  const p = el("span", "pill " + (o || "none") + (o === "refuted" && layer >= 3 ? " soft" : ""));
-  p.textContent = (n != null ? n + " " : "") + (o ? WORD[o] || o : "not run");
+const pill = (o, layer, n, soft) => {
+  const isSoft = o === "refuted" && (soft != null ? soft : layer >= 4);
+  const p = el("span", "pill " + (o || "none") + (isSoft ? " soft" : ""));
+  p.textContent = (n != null ? n + " " : "") + (o ? (isSoft ? "differs" : WORD[o] || o) : "not run");
   return p;
 };
 const machine = (r) => [r.device, r.platform, r.cpu].join("|");
 const day = (r) => (r.date || "").slice(0, 10);
 
 // ---- state
-const FACETS = [["platform", "Platform"], ["device", "Device"], ["lean", "Lean"], ["kernel", "NumLeanKernel"], ["libc", "C library"]];
+const FACETS = [["platform", "Vectors"], ["device", "CPU"], ["lean", "Lean"], ["numlean", "NumLean"], ["libc", "C library"]];
 const state = { q: "", facet: {}, latest: false, cmp: null, layers: null, groupBy: "gap", gap: null, onlyFalse: false, onlyDiff: false,
   sort: "date", sel: null };
 try {
@@ -425,7 +429,7 @@ function drawRuns() {
   const rs = shownRuns(); const table = $("runs"); table.replaceChildren();
   $("runCount").textContent = rs.length + " of " + DATA.runs.length + " runs shown, " + state.cmp.size + " compared.";
   const head = el("tr");
-  const cols = [["", null], ["Device", "device"], ["Driver", null], ["Host", null], ["C library", null], ["Lean", null], ["NumLeanKernel", null],
+  const cols = [["", null], ["CPU", "device"], ["C compiler", null], ["Features", null], ["C library", null], ["Lean", null], ["NumLean", null],
     ["Date", "date"], ["L0", "false"], ["L1–2", null], ["L4", null]];
   for (const [label, sort] of cols) {
     const th = el("th");
@@ -446,14 +450,13 @@ function drawRuns() {
     const tally = (layers) => {
       const td = el("td"); const w = el("span", "tally"); const n = {};
       for (const t of DATA.tests) if (layers.includes(t.layer)) { const o = outcome(t, r); if (o) n[o] = (n[o] || 0) + 1; }
-      for (const o of ORDER) if (n[o] && o !== "skipped") w.append(pill(o, layers[0], n[o]));
+      for (const o of ORDER) if (n[o] && o !== "skipped") w.append(pill(o, layers[0], n[o], layers.includes(4)));
       td.append(w); return td;
     };
-    tr.append(c0, dev, el("td", "m", r.driver || "–"), el("td", null, r.cpu || "–"), el("td", "m", r.libc || "–"), el("td", "m", r.lean || "–"),
+    tr.append(c0, dev, el("td", "m", r.driver || "–"), el("td", "m", r.platform || "–"), el("td", "m", r.libc || "–"), el("td", "m", r.lean || "–"),
       el("td", "m", r.kernel || "–"), el("td", "m", day(r) || "–"), tally([0]), tally([1, 2]), tally([3, 4]));
     tr.title = ["system " + r.system, "cc " + r.cc, "leanc " + r.leanc, "flags " + r.flags, "NumLeanNativeFalse " + r.rev + (r.modified ? " (modified)" : ""),
-      "NumLeanOpenCL " + r.opencl, "NumLean " + r.numlean, "largest work-group " + r.maxgroup, "correct / and sqrt: " + r.divsqrt,
-      "random kernels " + r.fuzz + " from seed " + r.seed].join("\n");
+      "NumLean " + r.numlean, "CPU features " + r.features, "tuning " + (r.tuning || "default")].join("\n");
     tbody.append(tr);
   }
   if (!rs.length) { const tr = el("tr"); const td = el("td", null, DATA.runs.length ? "No run matches." : "No result files yet."); td.colSpan = cols.length; tr.append(td); tbody.append(tr); }
@@ -493,7 +496,7 @@ function distribution(t, rs) {
   const d = el("div", "dist"); const bar = el("div", "bar");
   for (const k of ["refuted", "other", "holds", "none"]) if (n[k]) { const i = el("i", k); i.style.flex = n[k]; bar.append(i); }
   const ran = rs.length - n.none;
-  d.append(bar, el("span", null, n.refuted ? n.refuted + "/" + ran + " native ⊢ False" : n.other ? n.other + "/" + ran + " no answer" : ran ? "holds on " + ran : "not run"));
+  d.append(bar, el("span", null, n.refuted ? n.refuted + "/" + ran + (t.soft ? " differ" : " native ⊢ False") : n.other ? n.other + "/" + ran + " no answer" : ran ? "holds on " + ran : "not run"));
   d.title = n.refuted + " refuted, " + n.holds + " hold, " + n.other + " timed out or crashed, " + n.none + " not run, of " + rs.length + " runs shown";
   return d;
 }
@@ -524,8 +527,8 @@ function drawGaps() {
     b.onclick = () => { state.gap = state.gap === g.id ? null : g.id; drawGaps(); drawTests(); if (state.gap) showGap(g); };
     c.append(b, el("small", null, g.decls.length + " declarations")); 
     // a run refutes the gap when one of its tests is refuted there; layers above 2 are counted apart
-    const hard = shown.filter(r => ts.some(t => t.layer <= 2 && outcome(t, r) === "refuted")).length;
-    const soft = shown.filter(r => ts.some(t => t.layer > 2 && outcome(t, r) === "refuted")).length;
+    const hard = shown.filter(r => ts.some(t => !t.soft && outcome(t, r) === "refuted")).length;
+    const soft = shown.filter(r => ts.some(t => t.soft && outcome(t, r) === "refuted")).length;
     const stuck = shown.filter(r => ts.some(t => ["timeout", "crashed"].includes(outcome(t, r)))).length;
     const v = el("td"); const w = el("span", "tally");
     if (hard) w.append(pill("refuted", 0, hard + "/" + shown.length));
@@ -554,17 +557,18 @@ function showDetail(t, r) {
   row("the compiled code behind it", t.body, t.body_url, true);
   row("the theorem a difference contradicts", t.breaks, null, true);
   row("assumes, without a proof", t.assumes);
+  row("a proof of False from it", t.certified ? t.certified + " (lake build " + t.certified + ")" : "", t.certified ? REPO + "/blob/main/" + t.certified.replace(/\./g, "/") + ".lean" : null, true);
   d.append(dl);
   if (g) d.append(declList(g));
   if (r) {
-    const h = el("div", "head"); h.append(pill(outcome(t, r), t.layer), el("span", "note", "on " + r.device + (day(r) ? ", " + day(r) : "")));
+    const h = el("div", "head"); h.append(pill(outcome(t, r), t.layer, null, t.soft), el("span", "note", "on " + r.device + (day(r) ? ", " + day(r) : "")));
     const a = el("a", "note", "whole result file"); a.href = DATA.results_url + r.id + ".json"; a.target = "_blank"; a.rel = "noopener"; h.append(a);
     d.append(h); const text = detailOf(t, r); if (text) d.append(el("pre", null, text));
   }
   const rs = shownRuns(); const by = {};
   for (const x of rs) { const o = outcome(t, x) || "none"; (by[o] = by[o] || []).push(x.device + (day(x) ? " (" + day(x) + ")" : "")); }
   const across = el("div", "across"); across.append(el("div", "note", "Across the " + rs.length + " runs shown above:"));
-  for (const o of [...ORDER, "none"]) if (by[o]) { const line = el("div"); line.append(pill(o === "none" ? "" : o, t.layer, by[o].length), el("span", "who", by[o].slice(0, 30).join(", ") + (by[o].length > 30 ? ", …" : ""))); across.append(line); }
+  for (const o of [...ORDER, "none"]) if (by[o]) { const line = el("div"); line.append(pill(o === "none" ? "" : o, t.layer, by[o].length, t.soft), el("span", "who", by[o].slice(0, 30).join(", ") + (by[o].length > 30 ? ", …" : ""))); across.append(line); }
   d.append(across);
 }
 
@@ -592,14 +596,14 @@ function drawTests() {
     }
     const tr = el("tr", state.sel === t.name ? "sel" : "");
     const name = el("td", "name"); const nb = el("button"); nb.type = "button";
-    nb.append(el("span", "lay", "L" + t.layer), t.name);
+    nb.append(el("span", "lay", "L" + t.layer), t.name + (t.certified ? " ✓" : ""));
     nb.onclick = () => { state.sel = t.name; hideTip(); drawTests(); showDetail(t, null); };
     nb.onmouseenter = nb.onfocus = () => showTip(t, nb); nb.onmouseleave = nb.onblur = hideTip;
     name.append(nb); tr.append(name);
     const dc = el("td"); dc.append(distribution(t, shown)); tr.append(dc);
     for (const r of cmp) {
       const td = el("td", "cell"); const b = el("button"); b.type = "button"; const o = outcome(t, r);
-      b.append(pill(o, t.layer)); b.title = o ? detailOf(t, r).split("\n")[0].slice(0, 220) : "this run has no such test";
+      b.append(pill(o, t.layer, null, t.soft)); b.title = o ? detailOf(t, r).split("\n")[0].slice(0, 220) : "this run has no such test";
       b.setAttribute("aria-label", t.name + " on " + r.device + ": " + (o || "not run"));
       b.onclick = () => { state.sel = t.name; drawTests(); showDetail(t, r); };
       td.append(b); tr.append(td);

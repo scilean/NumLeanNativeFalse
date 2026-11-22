@@ -50,6 +50,12 @@ def vec (n : Nat) (f : Nat → R) : Tensor R (Fin n) := Tensor.ofFn fun i => f i
 def marks (X : Prec R) (n : Nat) (off : Nat := 1) : Tensor R (Fin n) :=
   vec n fun i => X.ofFloat ((Float.ofNat (i + off)) / 4)
 
+/-- The verdict of the test of a launch: which compiled code it allows. -/
+def verdict {k : Kernel} (c : Host.Code k R) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs)
+    (gdims : List Nat) (o m : Nat) : Host.Verdict :=
+  match k, c, params, ins with
+  | _, ⟨c, rfl⟩, params, ins => c.test params ins gdims o m
+
 /-- **One launch of compiled code against its specification**, every compiled code valid for it. -/
 def launch (X : Prec R) {k : Kernel} (c : Host.Code k R) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs)
     (gdims : List Nat) {m : Nat} (init : Tensor R (Fin m)) (o : Nat := 0) : Outcome :=
