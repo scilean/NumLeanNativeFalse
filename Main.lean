@@ -118,7 +118,7 @@ def main (args : List String) : IO UInt32 := do
   let envJ ← Report.environment
   let machine ← Report.machineLine
   IO.println s!"machine: {machine}"
-  IO.println (← Report.deviceInfo)
+  IO.println (← if ← Report.hasDevice then Report.deviceInfo else pure "no OpenCL device")
   IO.println "\n\"native ⊢ False\": compiled code contradicts a theorem of the library, with nothing assumed, so a proof by\nnative_decide over it can prove False (certified: a module of Certified/ does). \"differs\": the compiled code\ndisagrees with its specification where nobody promised agreement, or under an assumption the test does not prove.\nLean's kernel and proofs that do not trust compiled code are not affected."
   let mut results : Array (Test × Outcome) := #[]
   let mut lastGroup := ""

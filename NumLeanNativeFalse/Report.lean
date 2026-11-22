@@ -57,14 +57,17 @@ def packageRevs : IO (List (String × Json)) := do
 /-- The selected OpenCL device, as NumLeanOpenCL describes it, or why there is none. -/
 def deviceInfo : IO String := try NumLean.OpenCL.deviceInfo catch e => pure s!"no OpenCL device: {e}"
 
-/-- Whether an OpenCL device can be used. -/
+/-- Whether an OpenCL device can be used. `NATIVEFALSE_NO_DEVICE` set: no (a run of the host alone; since
+NumLeanOpenCL `4996648` a selector that matches no device stops the program at its first device operation, so the
+device tests must not start). -/
 def hasDevice : IO Bool := do
+  if (← IO.getEnv "NATIVEFALSE_NO_DEVICE").isSome then return false
   try return !(← NumLean.OpenCL.deviceNames).isEmpty catch _ => return false
 
 def environment : IO Json := do
   let env (n : String) : IO Json := return Json.str ((← IO.getEnv n).getD "")
   let devices ← try NumLean.OpenCL.deviceNames catch _ => pure #[]
-  let info ← deviceInfo
+  let info ← if ← hasDevice then deviceInfo else pure "no OpenCL device (NATIVEFALSE_NO_DEVICE)"
   let dirty ← firstLine "git" #["status", "--porcelain", "--", ".", ":!results"]
   return Json.mkObj [
     ("date", ← firstLine "date" #["-u", "+%Y-%m-%dT%H:%MZ"]),
