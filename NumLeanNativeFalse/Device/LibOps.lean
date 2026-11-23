@@ -202,9 +202,11 @@ def tests : List Test := [
     if ← hasFp64 then
       return cases (r ++ [("Float64 edges", onDeviceSem64 tanhK () (AnyBuf.ofTensor (t64 tanhEdges64), ()) [tanhEdges64.size])])
     else return cases r,
-  mk here% "device-fn/literals" .plumbing Gaps.deviceFn (certified := some "Certified.DeviceFnLiteral")
+  mk here% "device-fn/literals" .plumbing Gaps.deviceFn
     "exp, log, sin, cos, tanh of literals in a kernel (exp(0.7), sin(1e5), tanh(-9.2), …), which the device compiler \
-    may fold when it builds the kernel, against devFn of the same arguments evaluated by the device at run time." fun _ => do
+    may fold when it builds the kernel, against devFn of the same arguments evaluated by the device at run time. \
+    Refuted on the NVIDIA RTX 5070 Ti before NumLeanOpenCL 5bcacd4 (Certified/DeviceFnLiteral, in the history); since \
+    then an argument that reads no memory passes through a volatile local (k_opq), which the compiler does not fold." fun _ => do
     let n := 24
     let r := [("Float32", onDeviceSem32 litFns () (AnyBuf.ofTensor (marks p32 n), ()) [n])]
     if ← hasFp64 then return cases (r ++ [("Float64", onDeviceSem64 litFns () (AnyBuf.ofTensor (marks p64 n), ()) [n])])

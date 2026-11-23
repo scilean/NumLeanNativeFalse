@@ -3,11 +3,14 @@ import NumLeanNativeFalse.Device.Util
 /-!
 # The gaps of the OpenCL backend
 
-What NumLeanOpenCL (`main` at `4996648`) believes without a proof. Its trusted base is stated once, in
+What NumLeanOpenCL (`main` at `5bcacd4`) believes without a proof. Its trusted base is stated once, in
 `NumLeanOpenCL/Kernel/Run.lean`: that one launch of the text of `Kernel.toOpenCL k`, bound as `DevPlan.launch`
 binds it, with the integers that `Kernel.deviceWidth` chose, stores what `Kernel.evalAll` computes at `CL K`. Since
 `4996648` a buffer of integers on the device is its storage with a handle typed by its contents, a runtime that
 cannot start stops the program, and the elementary functions of the device scalars are the device's (`devFn`).
+Since `5bcacd4` every method of the device algebras, maps and copies is a kernel of NumLean's language, an argument
+of an elementary function that reads no memory passes through a `volatile` (`k_opq`), and the driver rounds the global
+size of a guarded launch up to a multiple of 64.
 -/
 
 namespace NumLeanNativeFalse.Gaps
@@ -87,8 +90,10 @@ def deviceFn : Gap where
     opaque function with no law, and at run time the device's built-in: in the scalar kernel of a host or of a \
     pending operand (devApply), and in a printed kernel that calls it. The belief is that these are one function: \
     the same built-in, compiled the same way, never folded by the device compiler with another library (a \
-    constant argument) or replaced by a faster approximation in one context and not the other."
+    constant argument) or replaced by a faster approximation in one context and not the other. Since NumLeanOpenCL \
+    5bcacd4 (NumLean 97be27ec) an argument that reads no memory is passed through a volatile local (k_opq), so that \
+    the device compiler cannot fold the call."
   decls := [target% CLFloat32.devFn, target% CLFloat64.devFn, target% KernelLang.launchCL]
-  status := "belief (NumLeanOpenCL 4996648)"
+  status := "belief (NumLeanOpenCL 4996648); folding of literals closed by 5bcacd4 (k_opq)"
 
 end NumLeanNativeFalse.Gaps

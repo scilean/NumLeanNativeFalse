@@ -34,7 +34,7 @@ open NumLean NumLean.Tensor NumLean.KernelLang Lean
 
 def precs : List String := ["f32", "f64", "c32", "c64"]
 def ops : List String := ["sum", "axpy", "axpySelf", "scal", "dot", "mul", "gemv", "ger", "gemm", "gemvNew",
-  "gemmNew", "scatterAdd", "copySlice", "gemmCols", "gemvRows", "realScal", "realAxpy"]
+  "gemmNew", "scatterAdd", "copySlice", "gemmCols", "gemvRows", "realScal", "realAxpy", "map", "zip", "mapMax"]
 def classes : List String := ["fast", "strided", "many", "other"]
 
 /-- A tuning file whose every entry is `breaks` (`""`: the generic loop always; `"0:1"`: the compiled kernel

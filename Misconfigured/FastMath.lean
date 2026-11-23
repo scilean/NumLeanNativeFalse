@@ -32,4 +32,10 @@ open NumLean NumLean.KernelLang
     acc := acc + x[k] * y[k]
   return acc
 
+/-- `max(x, y)`: the test for a NaN in its text (`b != b`) is folded away when the compiler assumes no NaNs. -/
+@[kernel_extern] def maxK : ElemKernel .real := kernel% [x, y] => return max(x[gid], y[gid])
+
+/-- `x * 1e300 - x * 1e300`: `inf - inf` is a NaN; with "no infinities" the compiler may fold it to `0`. -/
+@[kernel_extern] def infSub : ElemKernel .real := kernel% [x, y] => return x[gid] * 1e300 - x[gid] * 1e300
+
 end Misconfigured

@@ -74,11 +74,15 @@ def compiledProvenance : Gap where
     elaborate, one by choice is noncomputable. The documented belief that remains: every Host.Cert is made by \
     @[kernel_extern], i.e. no program declares an @[extern], @[implemented_by] or unsafe constant of that type of \
     its own. The attribute's own certificate certifies the kernel as the logic sees it, while the C is printed from \
-    the kernel as the elaborator computes it."
+    the kernel as the elaborator computes it. Since NumLean 914bfce7 the attribute refuses a kernel whose definition \
+    reaches an implemented_by or extern constant (Host.Attr.runtimeHazards), except by the name of a constant \
+    (ctorIdx, NumLean.FastLiterals), the root of its module (Init, Std, Lean), past a fuel of 1000000 steps, and an \
+    opaque constant with an initializer, which it does not look for."
   decls := [trusted% KernelLang.Host.Compiled "a structure whose fields store believes",
     trusted% KernelLang.Host.Cert "an opaque type inhabited only by trusted code",
+    trusted% KernelLang.Host.Attr.runtimeHazards "the walk that refuses kernels reaching run-time code",
     target% KernelLang.Host.Compiled.store]
-  status := "belief (NumLean 689934b8: Host.Cert)"
+  status := "belief (NumLean 689934b8: Host.Cert); the walk of 914bfce7 has four bypasses"
 
 /-- An integer buffer was several unrelated things. Closed: it is its storage. -/
 def intBufferStorage : Gap where
@@ -109,11 +113,13 @@ def machineIntegers : Gap where
     that this test is sound is proved (Host.Lemmas.test_sound). Not proved: that the printed C is the machine \
     model (the casts through the unsigned type, the quotient and remainder helpers, the conversions to and from \
     reals and unsigned integers, the literals), and that computing the plan ends. The plan is computed when the \
-    attribute is given (the build) and at the first launch (the program)."
+    attribute is given (the build) and at the first launch (the program). Since NumLean 914bfce7 the analyses form \
+    polynomials of bounded size only (Bound.Poly.small), so they end; the kernel that did not end answers none."
   decls := [trusted% KernelLang.Kernel.bound "computed for every kernel; nothing says it ends",
     trusted% KernelLang.Host.Plan.of "the plan of a kernel, computed at the first launch",
     trusted% KernelLang.Kernel.toHostC "prints the integer operations",
     target% KernelLang.Host.Compiled.store]
+  status := "open (the analysis ends since NumLean 914bfce7)"
 
 /-- The C of a kernel is compiled with the flags of whoever tags it. -/
 def compileFlags : Gap where
@@ -122,10 +128,13 @@ def compileFlags : Gap where
   kind := "configuration"
   doc := "The C of a kernel lives in the C of the module that gives @[kernel_extern], so it is compiled with that \
     package's moreLeancArgs, not NumLean's. NumLean's README asks a downstream package for -mfma \
-    -ffp-contract=off; the assumption of Host.Compiled.store says the C is compiled with contraction off. Nothing \
-    checks the flags: a package that adds -ffast-math or -ffp-contract=fast gets other bits."
+    -ffp-contract=off; the assumption of Host.Compiled.store says the C is compiled with contraction off. Since \
+    NumLean 97be27ec every body starts with pragmas of clang (float_control(precise, on), fp contract(off), fp \
+    reassociate(off)): they keep reassociation and signed zeros, but clang does not let a pragma turn off \
+    -ffp-contract=fast (nor so -ffast-math), -ffinite-math-only still folds the tests for NaN, and GCC ignores them."
   decls := [target% KernelLang.Host.Compiled.store,
     trusted% KernelLang.Kernel.toHostC "its output is compiled with the flags of the tagging package"]
+  status := "open (914bfce7: pragmas of clang, partial)"
 
 /-- A kernel can have a second build for wider vectors, chosen at run time. -/
 def wideBuild : Gap where
@@ -156,6 +165,7 @@ def tuningTables : Gap where
     trusted% KernelLang.Host.tensorRingOpsAuto32 "the instance of Float32: a dispatch on the tables",
     trusted% KernelLang.Host.Cx.tensorRingOpsAuto32 "the code of the instance of Complex32 (@[csimp]: equal to the loops)",
     target% KernelLang.Host.Compiled.store]
+  status := "open (finding of 689934b8; the owner decides)"
 
 /-- The bytes of a float are written by `memcpy`. -/
 def floatBytes : Gap where
@@ -202,5 +212,36 @@ def writeFlatRange : Gap where
     the logical body otherwise."
   decls := [target% HasFlatRepr.writeFlat]
   status := "closed by NumLean 515d99fe"
+
+/-- The tree of a lambda is compiled where `Tensor.map` is called, and the compiled folds of the maximum. -/
+def mapCode : Gap where
+  id := "map-code"
+  claim := "The compiled code of Tensor.map, zipWith, cmap, czipWith (compiled at the call site) and of maxEntry, minEntry gives exactly the bits of the Lean function"
+  kind := "printed code"
+  doc := "Since NumLean 914bfce7, map_code compiles the tree that compile_map finds for the lambda of a call of \
+    Tensor.map at Float32, Float64 (cmap at Complex32, Complex64) with @[kernel_extern] where it is called, and \
+    registers it (Host.HasFamilyCode); maxEntry and minEntry fold with kernels of the library (Host.maxVar64, …). \
+    From the floor of the tuning keys map, zip, mapMax on, the compiled code runs; the run is proved to be the Lean \
+    function exactly (Host.Lemmas.toVector_mapRunFn₁, the left fold of ROps.max), through Host.Compiled.store: the C \
+    printed from the tree, compiled with the flags of the calling package."
+  decls := [trusted% KernelLang.Host.MapCode.compileAt "compiles the tree of a call site with @[kernel_extern]",
+    trusted% KernelLang.Host.HasFamilyCode "the registry of compiled families, by instance search",
+    trusted% KernelLang.Host.maxVar64 "the compiled fold of the maximum of the library",
+    target% KernelLang.Host.Compiled.store]
+  status := "open (new, 914bfce7)"
+
+/-- A function that does not depend on the contents of a buffer runs on memory that is not initialised. -/
+def uninitStorage : Gap where
+  id := "uninit-storage"
+  claim := "A function proved not to depend on the contents of a buffer gives at run time, on memory that is not initialised, its value on zeros"
+  kind := "attached code"
+  doc := "Buffer.withUninit m f hf (NumLean 914bfce7, Storage/Uninit.lean) is logically f of m * n zero bytes and at \
+    run time f of a fresh allocation that is not written (Bytes.allocUninit). Sound when f's compiled code is its \
+    logical body: the bytes, whatever they are, form some buffer of m elements, and hf says f gives the same on all. \
+    A launch into a fresh output (Host.Code.runNew, ElemKernel.runFlatHost) uses it with the proof Kernel.Covers \
+    that the kernel stores every entry; the C must then store every entry too."
+  decls := [target% Buffer.withUninit, trusted% UninitStorage "the class of storages that run such a function",
+    trusted% KernelLang.Host.Code.runNew "a launch into memory that is not initialised"]
+  status := "open (new, 914bfce7)"
 
 end NumLeanNativeFalse.Gaps

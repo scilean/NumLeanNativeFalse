@@ -98,7 +98,16 @@ def edges : List Int := [0, 1, -1, 2147483647, -2147483648, 2147483648, 42949672
 def staged (c : Int) : ElemKernel .real := kernel% (a : int) [x] =>
   return real((a + ↑(c) ) % 1000 + (↑(c) / 7) % 1000) + real(↑(c) % 1000)
 
-@[kernel_extern (members := 11)] def stagedF (r : Nat) : ElemKernel .real := staged (edges.getD r 0)
+/-- The constants of the staged family: `edges` without `-2^63`, which NumLean 914bfce7 does not bound (below). -/
+def stagedEdges : List Int := edges.map fun c => if c == -9223372036854775808 then -9223372036854775807 else c
+
+@[kernel_extern (members := 11)] def stagedF (r : Nat) : ElemKernel .real := staged (stagedEdges.getD r 0)
+
+/-- `staged (-2^63)`: since NumLean 914bfce7 (polynomials of bounded size) the analysis gives it no bound, so the
+attribute refuses it. Conservative (no launch runs other C), and kept as a pin of where the analysis stops. -/
+def stagedMin : ElemKernel .real := staged (-9223372036854775808)
+
+#guard (stagedMin.toKernel.bound).isNone
 
 /-- Literals beyond the range of the floats: the model's value is `±∞` or `0`. -/
 @[kernel_extern] def hugeLits : ElemKernel .real := kernel% [x] =>
@@ -243,7 +252,7 @@ def staged32 (_ : Unit) : List (String × Outcome) := Id.run do
     match stagedF.host32 r with
     | some c =>
       for a in edges do
-        os := os ++ [(s!"staged c={edges.getD r 0} a={a}", launch p32 c (a, ()) (AnyBuf.ofTensor x, ()) [3] (vec 3 fun _ => 0))]
+        os := os ++ [(s!"staged c={stagedEdges.getD r 0} a={a}", launch p32 c (a, ()) (AnyBuf.ofTensor x, ()) [3] (vec 3 fun _ => 0))]
     | none => os := os ++ [(s!"staged member {r}", .error "the member is not compiled")]
   return os
 

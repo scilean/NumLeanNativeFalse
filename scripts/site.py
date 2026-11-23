@@ -18,6 +18,9 @@ REPOS = {
     "NumLeanNativeFalse": ("https://github.com/scilean/NumLeanNativeFalse", None),
     "Certified": ("https://github.com/scilean/NumLeanNativeFalse", None),
     "Misconfigured": ("https://github.com/scilean/NumLeanNativeFalse", None),
+    "MisconfiguredContract": ("https://github.com/scilean/NumLeanNativeFalse", None),
+    "MisconfiguredFinite": ("https://github.com/scilean/NumLeanNativeFalse", None),
+    "MisconfiguredGcc": ("https://github.com/scilean/NumLeanNativeFalse", None),
     "NumLeanOpenCL": ("https://github.com/scilean/NumLeanOpenCL", "NumLeanOpenCL"),
     "NumLean": ("https://github.com/scilean/NumLean", "NumLean"),
 }

@@ -12,12 +12,12 @@ package NumLeanNativeFalse where
   -- A result file records them (`NumLeanNativeFalse.Report.compileFlags`): keep the two in step.
   moreLeancArgs := #["-mfma", "-ffp-contract=off"]
 
--- NumLean `master` at 689934b8 (the kernel hardening), the commit NumLeanOpenCL requires. The tests import NumLean
+-- NumLean `master` at 914bfce7 (the kernel port), the commit NumLeanOpenCL requires. The tests import NumLean
 -- directly, so it is required here too, at the same commit.
-require NumLean from git "git@github.com:scilean/NumLean.git" @ "689934b83303f55e7a5f4ff91b07a5513914c21e"
+require NumLean from git "git@github.com:scilean/NumLean.git" @ "914bfce7c65660863b97e92b02f165bef8a94189"
 
--- The OpenCL backend: NumLean's kernel language launched on a device (`main` at 4996648, the device hardening).
-require NumLeanOpenCL from git "git@github.com:scilean/NumLeanOpenCL.git" @ "49966488721852acfe02f9cca864e077d69268dd"
+-- The OpenCL backend: NumLean's kernel language launched on a device (`main` at 5bcacd4, the kernel port).
+require NumLeanOpenCL from git "git@github.com:scilean/NumLeanOpenCL.git" @ "5bcacd41f5e299cba8fd02343fa7691926639ac9"
 
 /-- The native library of NumLeanOpenCL (built in its package), for executables. -/
 def nativeLinkArgs : Array String :=
@@ -47,4 +47,20 @@ The runner imports its tests; the library `NumLeanNativeFalse` does not (it is p
 lean_lib Misconfigured where
   roots := #[`Misconfigured.Tests]
   globs := #[.submodules `Misconfigured]
+  moreLeancArgs := #["-mfma", "-ffast-math"]
+
+/-- The same kernels with `-ffp-contract=fast`: clang does not let a pragma turn off this contraction. -/
+lean_lib MisconfiguredContract where
+  roots := #[`MisconfiguredContract.Kernels]
+  moreLeancArgs := #["-mfma", "-ffp-contract=fast"]
+
+/-- The same kernels with `-ffinite-math-only`. -/
+lean_lib MisconfiguredFinite where
+  roots := #[`MisconfiguredFinite.Kernels]
+  moreLeancArgs := #["-mfma", "-ffinite-math-only"]
+
+/-- The same kernels with `-ffast-math`, to be compiled by GCC: `LEAN_CC=gcc lake build MisconfiguredGcc` before the
+runner is built (Lake does not track the compiler; a test reads which compiler built the object file). -/
+lean_lib MisconfiguredGcc where
+  roots := #[`MisconfiguredGcc.Kernels]
   moreLeancArgs := #["-mfma", "-ffast-math"]

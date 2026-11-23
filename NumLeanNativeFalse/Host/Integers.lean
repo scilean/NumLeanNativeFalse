@@ -146,6 +146,58 @@ def growingK : ElemKernel .real := kernel% [x, t : int] =>
     v0 := (select(v3, gid, v4) * (len(x) - v0) + v4) % 100
   return x[v0]
 
+/-! ### Nested loops: an analysis that ends, but when?
+
+Since NumLean `914bfce7` every polynomial the analyses form is of bounded size, so each step is bounded. The search
+for the invariant of a loop runs its body up to `Range.widenFuel = 8` times, and the body of a loop holds the loops
+inside it: the work could grow as `8 ^ depth`. (Measured: it does not; the analysis gives up early, in milliseconds,
+also for updates `a := a * 2 + b` that never converge.) -/
+
+def nest3K : ElemKernel .real := kernel% [x, t : int] =>
+  let mut a := len(t) + gid
+  let mut b := gid
+  for i in [0 : 3] do
+    for j in [0 : 3] do
+      for k in [0 : 3] do
+        a := a + b * i + j
+        b := b + a % 7 + k
+  return x[(a + b) % 64]
+
+def nest5K : ElemKernel .real := kernel% [x, t : int] =>
+  let mut a := len(t) + gid
+  let mut b := gid
+  for i in [0 : 3] do
+    for j in [0 : 3] do
+      for k in [0 : 3] do
+        for l in [0 : 3] do
+          for m in [0 : 3] do
+            a := a + b * i + j * l
+            b := b + a % 7 + k * m
+  return x[(a + b) % 64]
+
+def nest7K : ElemKernel .real := kernel% [x, t : int] =>
+  let mut a := len(t) + gid
+  let mut b := gid
+  for i in [0 : 3] do
+    for j in [0 : 3] do
+      for k in [0 : 3] do
+        for l in [0 : 3] do
+          for m in [0 : 3] do
+            for n in [0 : 3] do
+              for o in [0 : 3] do
+                a := a + b * i + j * l + n
+                b := b + a % 7 + k * m + o
+  return x[(a + b) % 64]
+
+/-- `Kernel.bound` and `Kernel.boundsWhen` of a kernel, with the time each takes. -/
+@[noinline] def timeBound (k : Kernel) : IO String := do
+  let t0 ← IO.monoMsNow
+  let b := k.bound
+  let t1 ← if b.isSome then IO.monoMsNow else IO.monoMsNow
+  let w := k.boundsWhen
+  let t2 ← if w.isSome then IO.monoMsNow else IO.monoMsNow
+  return s!"bound {if b.isSome then "found" else "none"} in {t1 - t0} ms, boundsWhen {if w.isSome then "found" else "none"} in {t2 - t1} ms"
+
 /-- Small integers, checked once to lie in `[0, 100]`: the launches then work with that range, not with the range
 of the storage, and may run on 32 bits. -/
 def small32 : Tensor Int32 (Fin 8) := Tensor.ofFn fun i => Int32.ofNat ((i.val * 37 + 5) % 101)
@@ -208,6 +260,16 @@ def tests : List Test :=
         The analysis does not come back: a timeout here is the defect (a build that does not end)." fun _ => do
         let b := growingK.toKernel.bound
         return .holds s!"the bound is {if b.isSome then "found" else "none"}" with
+      target := trusted% KernelLang.Kernel.bound "computed for every kernel that is tagged", breaks := none },
+    { mk here% "analysis-ends/nested-loops" .plumbing
+        "The bounds of kernels of 3, 5 and 7 nested loops of three rounds that update two variables (Kernel.bound, \
+        which @[kernel_extern] computes when a module is compiled, and Kernel.boundsWhen), timed: the search for the \
+        invariant of a loop runs its body, the loops inside it included, up to 8 times. A timeout here is a build \
+        that does not end in practice." fun _ => do
+        let r3 ← timeBound nest3K.toKernel
+        let r5 ← timeBound nest5K.toKernel
+        let r7 ← timeBound nest7K.toKernel
+        return .holds s!"depth 3: {r3}; depth 5: {r5}; depth 7: {r7}" with
       target := trusted% KernelLang.Kernel.bound "computed for every kernel that is tagged", breaks := none } ]
 
 end NumLeanNativeFalse.Integers
