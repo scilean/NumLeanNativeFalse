@@ -178,6 +178,42 @@ def processConstants : Gap where
   decls := [target% KernelLang.Host.Jit.kernelServed, target% KernelLang.Host.Jit.theTarget,
     target% KernelLang.Host.Par.cap, target% KernelLang.Host.Par.l3Bytes]
 
+/-- The scalar functions of NumLean with code of their own. -/
+def scalarCode : Gap where
+  id := "scalar-code"
+  claim := "The C of exactFloor, exactCeil, exactRound, fma, the fast literals and the loops of AdaptiveFloat computes their definitions"
+  kind := "attached code"
+  doc := "These definitions on floats have a logical body in the model of floats, or a loop with a checked bound, and other code at run \
+    time: the C library, inline C, a loop whose bound is believed."
+  decls := [target% Float64.exactFloor, target% Float.fma, target% FastLiterals.floatOfScientificFast, target% AdaptiveFloat.grow]
+
+/-- The loops of the generic instances. -/
+def genericLoops : Gap where
+  id := "generic-loops"
+  claim := "The loops of machine words behind the generic tensor operations compute their definitions, in the order of the definitions"
+  kind := "attached code"
+  doc := "tensorSum, tensorAxpy, …, View.extract, readBlock, readFlat are folds over indices in the logic and loops over offsets in \
+    machine words at run time; the bounds and the order of the additions are believed."
+  decls := [target% ArrayType.tensorSum, target% Tensor.View.extract, target% Tensor.readBlock, target% Tensor.Internal.realInner]
+
+/-- A launch without compiled code. -/
+def semanticsStop : Gap where
+  id := "semantics-stop"
+  claim := "A launch without compiled code stops the program or computes the semantics"
+  kind := "attached code"
+  doc := "runSemantics is f () in the logic. Its code computes f () with NUMLEAN_ALLOW_SEMANTICS=1 and ends the process otherwise: no \
+    evaluation sees another value."
+  decls := [target% KernelLang.runSemantics]
+
+/-- The team of threads of a launch. -/
+def threadPool : Gap where
+  id := "thread-pool"
+  claim := "A launch on a team of threads, alone or among others, gives the bits of the launch on one thread"
+  kind := "attached code"
+  doc := "A kernel tagged parallel hands ranges of its groups to c/numlean_par.c. That every group runs once, before the launch returns, \
+    is part of the assumption of trustedCall."
+  decls := [target% KernelLang.Host.Compiled.trustedCall]
+
 /-- A C compiler folds an elementary function of a literal when it builds a kernel. -/
 def literalCalls : Gap where
   id := "literal-calls"

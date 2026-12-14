@@ -70,9 +70,10 @@ def tests : List Test :=
     mk here% "mul" .exactCore (target% NumLean.CLFloat32.mul) (theorem% NumLean.CLFloat32.toHost_mul)
       "Computes mul on numbers that live on the GPU and reads the result back, against the same operation on the CPU. NumLean's theorems treat the two as identical, and for this operation the standards agree."
       fun _ => binary (fun a b => a * b) (fun a b => a * b),
-    mk here% "div" .claimed (target% NumLean.CLFloat32.div) (theorem% NumLean.CLFloat32.toHost_div)
+    { mk here% "div" .claimed (target% NumLean.CLFloat32.div) (theorem% NumLean.CLFloat32.toHost_div)
       "Computes div on numbers that live on the GPU and reads the result back, against the same operation on the CPU. NumLean's theorems treat the two as identical, and for this operation the standards agree."
-      fun _ => binary (fun a b => a / b) (fun a b => a / b),
+      fun _ => binary (fun a b => a / b) (fun a b => a / b)
+      with certified := some "Certified.DeviceDivision" },
     mk here% "neg" .exactCore (target% NumLean.CLFloat32.neg) (theorem% NumLean.CLFloat32.toHost_neg)
       "Computes neg on numbers that live on the GPU and reads the result back, against the same operation on the CPU. NumLean's theorems treat the two as identical, and for this operation the standards agree."
       fun _ => unary (fun a => -a) (fun a => -a),
