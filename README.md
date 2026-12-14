@@ -91,7 +91,7 @@ set `LibOp`**; `@[kernel_extern]` **refuses a kernel whose definition reaches ru
   device's.
 
 `lake exe nativefalse --inventory` lists what Lean's attributes show as trusted (`inventory.json`): 3682
-35 of them the target of a test, 16 more only named by a gap. What is trusted otherwise (a printer, a walk, an `initialize`) is
+declarations, 35 of them the target of a test, 16 more only named by a gap. What is trusted otherwise (a printer, a walk, an `initialize`) is
 named with `trusted%` in the gaps.
 
 | Gap (`Gaps.lean`, `Device/Gaps.lean`) | Kind | The belief | Status |
