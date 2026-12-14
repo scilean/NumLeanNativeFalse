@@ -122,22 +122,22 @@ def tests : List Test :=
       "The copy of device/copy in a process whose OpenCL runtime cannot start (a device selector that matches no \
       device). Before NumLeanOpenCL 4996648 the runtime reported a failure with lean_panic_fn and the copy went on \
       with other values; the process must stop." withoutDevice,
-    mk here% "int-buffer/elements-vs-storage" .plumbing Gaps.intBufferStorage
+    mk here% "int-buffer/elements-vs-storage" .plumbing Gaps.deviceIntBuffer
       "A storage of four zeros (what is left of the forged buffer of elements 1 and storage 0, which no longer \
       elaborates), from the host and from a device buffer, read by readInts on the device." fun _ => do
       return cases [("host storage", readOnDevice (AnyBuf.ofInt32 (zerosI32 4)) 4 "host storage of zeros"),
         ("device storage", readOnDevice (AnyBuf.ofCLInt32 (devI32 #[0, 0, 0, 0]) [4]) 4 "device storage of zeros")],
-    mk here% "int-buffer/longer-than-storage" .plumbing Gaps.intBufferStorage
+    mk here% "int-buffer/longer-than-storage" .plumbing Gaps.deviceIntBuffer
       "One stored integer read at a million positions on the device, from a host and from a device buffer: the \
       length is the storage's, so the launch tests its bounds." fun _ => do
       let n := 1000000
       return cases [("host storage", readOnDevice (AnyBuf.ofInt32 (Tensor.ofFn fun (_ : Fin 1) => (7 : Int32))) n "one host integer"),
         ("device storage", readOnDevice (AnyBuf.ofCLInt32 (devI32 #[7]) [1]) n "one device integer"),
         ("device storage, ranged", readOnDevice (AnyBuf.ofCLInt32Ranged (devI32 #[7]) [1]) n "one device integer, ranged")],
-    mk here% "int-buffer/elems" .plumbing Gaps.intBufferStorage
+    mk here% "int-buffer/elems" .plumbing Gaps.deviceIntBuffer
       "Integers that no compiled code reads (HostInts.elems) on the device: the launch must run the semantics." fun _ => do
       return readOnDevice (elemsInts (CL Float32) 1000) 1000 "1000 integers for the semantics",
-    mk here% "int-buffer/storage-kinds" .plumbing Gaps.intBufferStorage
+    mk here% "int-buffer/storage-kinds" .plumbing Gaps.deviceIntBuffer
       "An int buffer whose storage is u32 (values up to 2^32 - 1), u64 (up to 2^64 - 1) or i64 (past 2^31), on the \
       host and on the device (CLBuffer.devIntsU32, devIntsU64, devInts64): the device accepts every 4-byte and 8-byte \
       storage (Ins.devStoresOK checks the width, not the sign), so the text must read the integers with their sign." fun _ => do
@@ -153,7 +153,7 @@ def tests : List Test :=
         ("device u64", readOnDevice (AnyBuf.ofRanged (IntStore.ofCLU64 d64) [8]) 8 "u64 device storage as int"),
         ("device i64", readOnDevice (AnyBuf.ofCLInt64 di64 [8]) 8 "i64 device storage"),
         ("device i64 ranged", readOnDevice (AnyBuf.ofCLInt64Ranged di64 [8]) 8 "i64 device storage, ranged")],
-    mk here% "int-buffer/gather-past-storage" .plumbing Gaps.intBufferStorage
+    mk here% "int-buffer/gather-past-storage" .plumbing Gaps.deviceIntBuffer
       "A gather x[idx[i]] over 64 positions on the device through one stored index (host and device storage)." fun _ => do
       let n := 64
       return cases [("host", onDevice32 Kernels.gather () (AnyBuf.ofInt32 (zerosI32 1), AnyBuf.ofTensor (marks p32 n), ()) [n]),
@@ -164,7 +164,7 @@ def tests : List Test :=
           let d : Tensor (CL Float32) (Fin (axesSize [n] * 1)) :=
             Kernels.gather.runFlat () (AnyBuf.ofCLInt32 (devI32 #[3]) [1], AnyBuf.ofTensor (dev32 x), ()) [n]
           return compare32 spec (arr32 d) "64 positions, one device index")],
-    mk here% "int-buffer/changed-after-handle" .plumbing Gaps.intBufferStorage
+    mk here% "int-buffer/changed-after-handle" .plumbing Gaps.deviceIntBuffer
       "A device buffer of integers swapped (CLBuffer.swap, in place when the buffer is exclusive) after the handle \
       of a launch (CLBuffer.devInts32) was made: the handle is typed by the contents it was made for, so the launch \
       must read them, not the swapped buffer." fun _ => pure (changedAfterHandle ()),

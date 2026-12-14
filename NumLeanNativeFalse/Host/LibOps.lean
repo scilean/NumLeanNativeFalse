@@ -164,7 +164,7 @@ def tanhEdges64 : Array UInt64 := #[0, 0x8000000000000000, 1, 0x8000000000000001
 /-! ### Tests -/
 
 def mk (loc name : String) (layer : Layer) (doc : String) (run : Unit → IO Outcome) : Test :=
-  { name := s!"lib-op/{name}", target := target% KernelLang.Host.Compiled.store,
+  { name := s!"lib-op/{name}", target := target% KernelLang.Host.Compiled.trustedCall,
     breaks := some (theorem% KernelLang.Host.Compiled.Lemmas.runAt_eq), layer, gap := Gaps.libOpText, doc, run, loc }
 
 /-- A tensor of `n` reals of the given bits. -/

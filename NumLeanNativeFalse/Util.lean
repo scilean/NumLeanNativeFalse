@@ -3,11 +3,11 @@ import NumLeanNativeFalse.Gaps
 /-!
 # A launch of compiled code against its specification
 
-`Host.Compiled.store` is the trusted declaration of the host backend: logically `Kernel.evalTensorAt`, the
+`Host.Compiled.trustedCall` is the trusted declaration of the host backend: logically `Kernel.evalTensorAt`, the
 reference semantics of one output of a launch; at run time one call of the C that `@[kernel_extern]` generated.
 `launch` runs a launch both ways and compares every scalar bit for bit: the launch as a user calls it
 (`Host.Compiled.runAt`, whose verdict picks the code), and every other compiled code that is valid for the launch
-(`Host.Compiled.storeCall`: 32-bit and 64-bit integers, with and without bounds tests when the launch allows it).
+(`Host.Compiled.trustedCallOfLaunch`: 32-bit and 64-bit integers, with and without bounds tests when the launch allows it).
 The specification is computed by the interpreter of the semantics, in compiled Lean.
 -/
 
@@ -66,8 +66,10 @@ def launch (X : Prec R) {k : Kernel} (c : Host.Code k R) (params : Env R k.sig.p
     let cmp (what : String) (got : Tensor R (Fin m)) : Outcome :=
       compareBy X.bits X.fmt spec (arr got) s!"{X.name}, {what}"
     let first := cmp s!"the launch: {verdictName v.to64}" (c.runAt params ins gdims o init)
-    let rest := (variants v).map fun v' => (verdictName v', cmp s!"the code with {verdictName v'}"
-      (c.storeCall v' o c.noAlias params ins gdims init))
+    let rest := if h : v.to64 = .semantics then [] else
+      have hp := Host.Compiled.Lemmas.callsPre_of_test c params ins gdims o m h
+      (variants v).map fun v' => (verdictName v', cmp s!"the code with {verdictName v'}"
+        (c.trustedCallOfLaunch v' o c.noAlias params ins gdims init hp))
     match first, Outcome.all rest with
     | .refuted w, _ => .refuted w
     | _, .refuted w => .refuted w

@@ -6,7 +6,7 @@ import NumLeanNativeFalse.Gen
 Each kernel here is tagged `@[kernel_extern]`: its C is printed by `Kernel.toHostC` and compiled into the C of
 this module, with this package's flags (`lakefile.lean`, the same as NumLean's). A test launches it
 (`Host.Compiled.runAt`, and every other compiled code valid for the launch) and compares every scalar, bit for bit,
-with `Kernel.evalTensorAt`, the logical body of `Host.Compiled.store`; the theorem a difference refutes is
+with `Kernel.evalTensorAt`, the logical body of `Host.Compiled.trustedCall`; the theorem a difference refutes is
 `Host.Compiled.Lemmas.runAt_eq`.
 
 Two kernels of the earlier tests, a gather along a loop and nested loops whose integers grow with the loop, are not
@@ -25,7 +25,7 @@ open NumLean NumLean.KernelLang NumLean.Tensor NumLeanNativeFalse.Gen
 
 def mk (loc name : String) (layer : Layer) (gap : Gap) (doc : String) (run : Unit → IO Outcome)
     (certified : Option String := none) : Test :=
-  { name := s!"printed/{name}", target := target% KernelLang.Host.Compiled.store,
+  { name := s!"printed/{name}", target := target% KernelLang.Host.Compiled.trustedCall,
     breaks := some (theorem% KernelLang.Host.Compiled.Lemmas.runAt_eq), layer, gap, doc, run, loc, certified }
 
 /-! ## Layer 0: no floating-point arithmetic -/

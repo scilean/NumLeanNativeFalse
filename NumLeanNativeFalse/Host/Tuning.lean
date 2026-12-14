@@ -1,29 +1,25 @@
 import NumLeanNativeFalse.Util
 
 /-!
-# The tuning tables, and the dispatches that are equal to NumLean's loops
+# The dispatches of the host that are equal to NumLean's loops, under the settings of a process
 
 The host's tensor algebra and its exact data movement dispatch between NumLean's generic loops and the compiled
-kernels by the tables `Host.Tuning.current` (gap `tuning-tables`): an `initialize`, read from
-`NUMLEAN_TUNING_HOST` or `NUMLEAN_TUNING` when a program starts, and when the interpreter of Lean loads the
-library. For the logic it is one opaque constant.
+kernels by the tables `Host.Tuning.current` (gap `tuning-tables`). Up to NumLean `914bfce7` they were an
+`initialize`, read from `NUMLEAN_TUNING_HOST` when a program started: one constant with two values, and a proof of
+`False` by two modules elaborated under two settings. **Now they are a literal of the build**, so no setting of a
+process reaches them:
 
-* **Two settings, one constant** (`tuning/two-settings/*`): the same call of the instance `TensorRingOps (Buffer
-  Float64) Float64` (a dot product of 1000 entries, a `24 x 24 x 24` product) in two processes, one with a table that
-  sends it to the generic loop, one with a table that sends it to the compiled kernel. The real instances promise
-  only the rounding laws, so either value is lawful; but a value is a value of one term, and two modules elaborated
-  under the two settings prove two values of it by `native_decide` (`Certified/TuningGeneric.lean`,
-  `TuningKernel.lean`, `TuningFalse.lean`).
+* **The setting that is ignored** (`tuning/two-settings/f64`): every method of the real instances in two processes
+  whose `NUMLEAN_TUNING_HOST` names two opposite tables: the same bits.
 * **Dispatches that are equal to the loops** (`tuning/exact/*`): the complex tensor algebra
-  (`Host.Cx.tensorRingOpsAuto32`, `…64`), the ordered scatter-add and the copies (`Host.tensorScatterAddOpsAuto32`,
-  `Host.tensorTypeAuto32`, …) are attached by `@[csimp]` with the proof that they are NumLean's generic instance.
-  Under the default tables and under a table that sends every call to the compiled kernels, they must give the
-  generic instance's bits.
+  (`Host.Cx.tensorRingOpsAuto32`, `…64`), the ordered scatter-add and the copies are attached by `@[csimp]` with the
+  proof that they are NumLean's generic instance. The instance, and the compiled kernels called with no floor at all
+  (`Host.Cx.tensorRingOps32`, `scatterAddAuto … 0`), must give the generic instance's bits.
 * **`#eval` against the compiled program** (`tuning/eval-vs-compiled`): the values above, computed by the
   interpreter of Lean when this module is elaborated (`atBuild%`), against the same in the runner.
 
 A test that needs a setting runs in a process of its own (`inChild`): the runner with `--child <inner test>` and
-the variable set. The inner tests are not in the list of tests (`hidden`).
+the variable set (`under`). The inner tests are not in the list of tests (`hidden`).
 -/
 
 namespace NumLeanNativeFalse.Tuning
@@ -67,13 +63,20 @@ def inChild (name : String) (env : Array (String × Option String)) : IO Outcome
     | none => return .error s!"unreadable outcome of {name}: {l}"
   | none => return .error s!"{name}: no outcome (exit code {out.exitCode}); {(out.stderr.splitOn "\n").take 3}"
 
-/-- The inner test `name` under the generic table, the kernel table and the default (no variable). -/
+/-- The inner test `name` in a process with one of the settings a user has: `default` (every variable of NumLean
+unset), `generic` and `kernel` (`NUMLEAN_TUNING_HOST` names the two tables above, which a program ignores),
+`jit-off` (`NUMLEAN_JIT=off`), `serial` and `team` (`NUMLEAN_THREADS` is 1 and 7). -/
 def under (name : String) (setting : String) : IO Outcome := do
+  let clear : Array (String × Option String) := #[("NUMLEAN_TUNING_HOST", none), ("NUMLEAN_TUNING", none),
+    ("NUMLEAN_JIT", none), ("NUMLEAN_THREADS", none)]
   let env : Array (String × Option String) ← match setting with
     | "generic" => pure #[("NUMLEAN_TUNING_HOST", some (← tableFile false).toString)]
     | "kernel" => pure #[("NUMLEAN_TUNING_HOST", some (← tableFile true).toString)]
-    | _ => pure #[("NUMLEAN_TUNING_HOST", some "default"), ("NUMLEAN_TUNING", some "default")]
-  inChild name env
+    | "jit-off" => pure #[("NUMLEAN_JIT", some "off")]
+    | "serial" => pure #[("NUMLEAN_THREADS", some "1")]
+    | "team" => pure #[("NUMLEAN_THREADS", some "7")]
+    | _ => pure #[]
+  inChild name (clear ++ env)
 
 /-! ### Operands -/
 
@@ -139,37 +142,42 @@ def dotBits64 (_ : Unit) : UInt64 :=
 /-- The destination of the entry `i` of a scatter-add into 7 places: duplicates in every place. -/
 def toSeven (n : Nat) : Layout h(n) h(7) := FinHTupleMap.const h(n) h(7) h(3) (by simp)
 
-/-- The ordered scatter-add of `n` entries into one place, by the instance and by the generic loop. -/
-def scatterProbe (n : Nat) : List (String × UInt64) :=
+/-- The ordered scatter-add of `n` entries into one place: by the generic loop, by the instance, and by the compiled
+launch with no floor, on one thread and on a team of 7. -/
+def scatterProbe (n : Nat) : List (String × UInt64 × List (String × UInt64)) :=
   let src32 : Float32^[n] := vecOf (fun i => (num i).toFloat32) n
   let dst32 : Float32^[7] := vecOf (fun i => (num (i + 100)).toFloat32) 7
   let src64 : Float64^[n] := vecOf num n
   let dst64 : Float64^[7] := vecOf (fun i => num (i + 100)) 7
   let h32 (t : Float32^[7]) : UInt64 := (List.finRange 7).foldl (fun h i => mixHash h t[i].toBits.toUInt64) 0
   let h64 (t : Float64^[7]) : UInt64 := (List.finRange 7).foldl (fun h i => mixHash h t[i].toBits) 0
-  [("f32 instance", h32 (TensorScatterAddOps.tensorScatterAdd (Ks := Buffer Float32) src32 (Layout.id h(n)) dst32 (toSeven n))),
-   ("f32 generic", h32 (ArrayType.tensorScatterAdd (Ks := Buffer Float32) src32 (Layout.id h(n)) dst32 (toSeven n))),
-   ("f64 instance", h64 (TensorScatterAddOps.tensorScatterAdd (Ks := Buffer Float64) src64 (Layout.id h(n)) dst64 (toSeven n))),
-   ("f64 generic", h64 (ArrayType.tensorScatterAdd (Ks := Buffer Float64) src64 (Layout.id h(n)) dst64 (toSeven n)))]
+  let k32 (team : Nat) := Host.scatterAddAuto scatterRedN.host32 0 src32 (Layout.id h(n)) dst32 (toSeven n) fun _ => team
+  let k64 (team : Nat) := Host.scatterAddAuto scatterRedN.host64 0 src64 (Layout.id h(n)) dst64 (toSeven n) fun _ => team
+  [(s!"Float32 scatter-add of {n}", h32 (ArrayType.tensorScatterAdd (Ks := Buffer Float32) src32 (Layout.id h(n)) dst32 (toSeven n)),
+     [("instance", h32 (TensorScatterAddOps.tensorScatterAdd (Ks := Buffer Float32) src32 (Layout.id h(n)) dst32 (toSeven n))),
+      ("compiled", h32 (k32 1)), ("compiled, a team of 7", h32 (k32 7))]),
+   (s!"Float64 scatter-add of {n}", h64 (ArrayType.tensorScatterAdd (Ks := Buffer Float64) src64 (Layout.id h(n)) dst64 (toSeven n)),
+     [("instance", h64 (TensorScatterAddOps.tensorScatterAdd (Ks := Buffer Float64) src64 (Layout.id h(n)) dst64 (toSeven n))),
+      ("compiled", h64 (k64 1)), ("compiled, a team of 7", h64 (k64 7))])]
 
 /-! ### The tests -/
 
-/-- The inner test: every method of the four instances against the generic instance, bit for bit for the complex
-ones (equal by `@[csimp]` theorems), the values of the real ones reported. -/
+/-- The inner test: every method of the complex instances and of their compiled kernels (no floor) against the
+generic instance, bit for bit, and the ordered scatter-adds. -/
 def exactInner (_ : Unit) : IO Outcome := do
   let gC32 := probe (instTensorRingOpsOfArrayType : TensorRingOps (Buffer Complex32) Complex32) cnum32 bits32c
-  let iC32 := probe instC32 cnum32 bits32c
   let gC64 := probe (instTensorRingOpsOfArrayType : TensorRingOps (Buffer Complex64) Complex64) cnum64 bits64c
-  let iC64 := probe instC64 cnum64 bits64c
-  let bad := ((gC32.zip iC32).filter (fun (a, b) => a.2 != b.2)).map (fun (a, _) => s!"Complex32 {a.1}") ++
-    ((gC64.zip iC64).filter (fun (a, b) => a.2 != b.2)).map (fun (a, _) => s!"Complex64 {a.1}")
+  let differ (what : String) (g p : List (String × UInt64)) : List String :=
+    ((g.zip p).filter (fun (a, b) => a.2 != b.2)).map (fun (a, _) => s!"{what} {a.1}")
+  let bad := differ "Complex32" gC32 (probe instC32 cnum32 bits32c) ++
+    differ "Complex64" gC64 (probe instC64 cnum64 bits64c) ++
+    differ "Complex32, compiled:" gC32 (probe Host.Cx.tensorRingOps32 cnum32 bits32c) ++
+    differ "Complex64, compiled:" gC64 (probe Host.Cx.tensorRingOps64 cnum64 bits64c)
   let sc := scatterProbe 5000 ++ scatterProbe 50
-  let badS := (if sc[0]!.2 != sc[1]!.2 then ["Float32 scatter-add of 5000"] else []) ++
-    (if sc[2]!.2 != sc[3]!.2 then ["Float64 scatter-add of 5000"] else []) ++
-    (if sc[4]!.2 != sc[5]!.2 then ["Float32 scatter-add of 50"] else []) ++
-    (if sc[6]!.2 != sc[7]!.2 then ["Float64 scatter-add of 50"] else [])
+  let badS := sc.flatMap fun (what, want, got) => (got.filter (·.2 != want)).map fun (g, _) => s!"{what}, {g}"
   let all := bad ++ badS
-  if all.isEmpty then return .holds s!"{gC32.length * 2} complex methods and 4 scatter-adds equal to the generic loops"
+  if all.isEmpty then
+    return .holds s!"{gC32.length * 4} complex results and {sc.length * 3} scatter-adds equal to the generic loops"
   else return .refuted s!"not the generic instance's bits: {all}"
 
 /-- The inner test: the values of the real instances, reported. -/
@@ -189,19 +197,19 @@ def mk (loc name : String) (gap : Gap) (layer : Layer) (target : Target) (breaks
 
 /-- The inner tests, run by the tests below in processes of their own. -/
 def hidden : List Test := [
-  mk here% "inner/exact" Gaps.tuningTables .exactCore (target% KernelLang.Host.Compiled.store) none
-    "The complex instances and the ordered scatter-add against the generic instance, in this process's tables." exactInner,
-  mk here% "inner/real" Gaps.tuningTables .lawful (target% KernelLang.Host.Compiled.store) none
-    "The values of the real instances in this process's tables." realInner]
+  mk here% "inner/exact" Gaps.tuningTables .exactCore (target% KernelLang.Host.Compiled.trustedCall) none
+    "The complex instances and the ordered scatter-add against the generic instance, in this process." exactInner,
+  mk here% "inner/real" Gaps.tuningTables .lawful (target% KernelLang.Host.Compiled.trustedCall) none
+    "The values of the real instances in this process." realInner]
 
 def tests : List Test := [
   mk here% "two-settings/f64" Gaps.tuningTables .plumbing
-    (trusted% KernelLang.Host.Tuning.current "an initialize, opaque for the logic") none
+    (target% KernelLang.Host.Compiled.trustedCall) none
     "Every method of TensorRingOps (Buffer Float64) Float64 and of Float32 (a sum and a dot of 1000 entries, axpy, \
     scal, mul, gemv and gemm of 24 x 24 x 24) in two processes: one whose NUMLEAN_TUNING_HOST sends every call to the \
-    generic loop, one that sends every call to the compiled kernels. Lawful either way; but Host.Tuning.current is \
-    one constant for the logic, so two values of one call are two values of one term."
-    (certified := some "Certified.TuningFalse") fun _ => do
+    generic loop, one whose sends every call to the compiled kernels. Host.Tuning.current is one constant for the \
+    logic: up to NumLean 914bfce7 a program read it from that variable and the two processes gave two values; now it \
+    is a literal of the build and a program must ignore the variable." fun _ => do
     let g ← under "tuning/inner/real" "generic"
     let k ← under "tuning/inner/real" "kernel"
     match g, k with
@@ -213,28 +221,21 @@ def tests : List Test := [
         return .refuted s!"one call, two values: {diff.length} of {pa.length} methods differ between the two \
           settings ({diff}); generic: {a.take 160}; kernel: {b.take 160}"
     | .holds _, o | o, _ => return .error s!"an inner run: {o.tag} {o.detail}",
-  mk here% "exact/default-tables" Gaps.tuningTables .exactCore
+  mk here% "exact" Gaps.tuningTables .exactCore
     (trusted% KernelLang.Host.Cx.tensorRingOpsAuto32 "the code of the complex instance, @[csimp]")
     (some ``Lemmas.instTensorRingOpsBufferComplex32_eq_code)
-    "Every method of the complex instances (Complex32, Complex64; 1000 entries, 24 x 24 matrices) and the ordered \
-    scatter-add of Float32 and Float64 (duplicates into 7 places) under the default tables, against NumLean's \
-    generic instance: they are attached by @[csimp] theorems that say they are it, so the bits must be equal." fun _ =>
-    under "tuning/inner/exact" "default",
-  mk here% "exact/kernel-tables" Gaps.tuningTables .exactCore
-    (trusted% KernelLang.Host.Cx.tensorRingOpsAuto32 "the code of the complex instance, @[csimp]")
-    (some ``Lemmas.instTensorRingOpsBufferComplex32_eq_code)
-    "The same with a tuning file that sends every call of every method to the compiled kernels (every entry 0:1)." fun _ =>
-    under "tuning/inner/exact" "kernel",
-  mk here% "exact/generic-tables" Gaps.tuningTables .exactCore
-    (trusted% KernelLang.Host.Cx.tensorRingOpsAuto32 "the code of the complex instance, @[csimp]")
-    (some ``Lemmas.instTensorRingOpsBufferComplex32_eq_code)
-    "The same with a tuning file that sends every call to the generic loops." fun _ =>
-    under "tuning/inner/exact" "generic",
+    "Every method of the complex instances (Complex32, Complex64; 1000 entries, 24 x 24 matrices) and of the compiled \
+    kernels behind them called with no floor, and the ordered scatter-add of Float32 and Float64 (duplicates into 7 \
+    places; the instance, the compiled launch with no floor on one thread and on a team of 7), against NumLean's \
+    generic instance: they are attached by @[csimp] theorems that say they are it, so the bits must be equal. In \
+    processes with the default settings, NUMLEAN_THREADS=1 and NUMLEAN_THREADS=7." fun _ => do
+    return cases [("default", ← under "tuning/inner/exact" "default"), ("serial", ← under "tuning/inner/exact" "serial"),
+      ("7 threads", ← under "tuning/inner/exact" "team")],
   mk here% "eval-vs-compiled" Gaps.tuningTables .plumbing
-    (trusted% KernelLang.Host.Tuning.current "an initialize, opaque for the logic") none
+    (target% KernelLang.Host.Compiled.trustedCall) none
     "The dot product of 1000 entries and every method at Float64 and Complex32, computed by the interpreter of Lean \
     when this module was elaborated (atBuild%: the library's compiled code, through the precompiled shared library) \
-    against the same in the runner, both under the default tables of their process." fun _ => do
+    against the same in the runner." fun _ => do
     let now := dotBits64 ()
     let c32 := probe instC32 cnum32 bits32c
     let r64 := probe inst64 num Float.toBits
@@ -285,29 +286,28 @@ def sharedChanged {K Ks : Type} [RingOps K] [Star K] [ArrayType Ks K] [HasDefaul
     (if a3 != before then ["mul"] else []) ++ (if a4 != wb then ["gemv"] else []) ++
     (if used == 0 then ["(no result)"] else [])
 
-/-- The inner test: shared operands under this process's tables. -/
-def sharedInner (_ : Unit) : IO Outcome := do
-  let bad := (sharedChanged inst32 (fun i => (num i).toFloat32) (·.toBits.toUInt64)).map ("Float32 " ++ ·) ++
+/-- Shared operands: the four instances, and the compiled kernels behind them with no floor. -/
+def shared (_ : Unit) : IO Outcome := do
+  let f32 := fun i => (num i).toFloat32
+  let b32 : Float32 → UInt64 := (·.toBits.toUInt64)
+  let bad := (sharedChanged inst32 f32 b32).map ("Float32 " ++ ·) ++
     (sharedChanged inst64 num Float.toBits).map ("Float64 " ++ ·) ++
     (sharedChanged instC32 cnum32 bits32c).map ("Complex32 " ++ ·) ++
-    (sharedChanged instC64 cnum64 bits64c).map ("Complex64 " ++ ·)
-  if bad.isEmpty then return .holds "axpy, scal, mul, gemv of four scalars: every shared operand kept its values"
+    (sharedChanged instC64 cnum64 bits64c).map ("Complex64 " ++ ·) ++
+    (sharedChanged (Host.tensorRingOps Host.realCodes32) f32 b32).map ("Float32, compiled: " ++ ·) ++
+    (sharedChanged (Host.tensorRingOps Host.realCodes64) num Float.toBits).map ("Float64, compiled: " ++ ·) ++
+    (sharedChanged Host.Cx.tensorRingOps32 cnum32 bits32c).map ("Complex32, compiled: " ++ ·) ++
+    (sharedChanged Host.Cx.tensorRingOps64 cnum64 bits64c).map ("Complex64, compiled: " ++ ·)
+  if bad.isEmpty then
+    return .holds "axpy, scal, mul, gemv of four scalars, two codes each: every shared operand kept its values"
   else return .refuted s!"an operand still in use changed: {bad}"
 
-def hidden : List Test := [
-  { name := "in-place/inner/shared", loc := here%, target := target% KernelLang.Host.Compiled.store,
-    breaks := none, layer := .plumbing, gap := Gaps.printedC,
-    doc := "Shared operands of the updates, in this process's tables.", run := sharedInner }]
-
 def tests : List Test := [
-  { name := "in-place/shared-operand", loc := here%, target := target% KernelLang.Host.Compiled.store,
+  { name := "in-place/shared-operand", loc := here%, target := target% KernelLang.Host.Compiled.trustedCall,
     breaks := some ``Host.Compiled.Lemmas.runAt_eq, layer := .plumbing, gap := Gaps.printedC,
     doc := "axpy, scal, mul and gemv (with beta) of the four host instances on an operand that the caller reads \
-      again, with every call sent to the compiled kernels (a tuning file) and under the default tables: a compiled \
-      update writes into the buffer of its operand only when it holds it alone, so the operand must keep its values.",
-    run := fun _ => do
-      let k ← under "in-place/inner/shared" "kernel"
-      let d ← under "in-place/inner/shared" "default"
-      return cases [("kernel tables", k), ("default tables", d)] }]
+      again, by the instances and by the compiled kernels behind them with no floor: a compiled update writes into \
+      the buffer of its operand only when it holds it alone, so the operand must keep its values.",
+    run := shared }]
 
 end NumLeanNativeFalse.Alias

@@ -19,7 +19,7 @@ namespace NumLeanNativeFalse.Integers
 open NumLean NumLean.KernelLang NumLean.Tensor
 
 def mk (loc name : String) (layer : Layer) (doc : String) (run : Unit → IO Outcome) : Test :=
-  { name := s!"integers/{name}", target := target% KernelLang.Host.Compiled.store,
+  { name := s!"integers/{name}", target := target% KernelLang.Host.Compiled.trustedCall,
     breaks := some (theorem% KernelLang.Host.Compiled.Lemmas.runAt_eq), layer, gap := Gaps.machineIntegers, doc,
     run, loc }
 

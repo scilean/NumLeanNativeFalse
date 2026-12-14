@@ -1,4 +1,4 @@
-import NumLeanNativeFalse
+import NumLeanNativeFalse.All
 import NumLeanNativeFalse.Report
 import Misconfigured.Tests
 
@@ -54,6 +54,8 @@ def runIsolated (c : Config) (t : Test) : IO Outcome := do
   let child ← IO.Process.spawn {
     cmd := (← IO.appPath).toString
     args := #["--child", t.name]
+    -- a launch that the test of the launch sends to the semantics stops a program otherwise (`runSemantics`)
+    env := #[("NUMLEAN_ALLOW_SEMANTICS", some "1")]
     stdout := .piped, stderr := .piped, stdin := .null }
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
   let err ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
@@ -95,7 +97,7 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln e; return 2
   let tests := NumLeanNativeFalse.all ++ Misconfigured.tests
   if let some name := c.child then
-    match (tests ++ NumLeanNativeFalse.hidden).find? (·.name == name) with
+    match (tests ++ NumLeanNativeFalse.hidden ++ NumLeanNativeFalse.deviceHidden ++ Misconfigured.hidden).find? (·.name == name) with
     | some t => return ← runChild t
     | none => IO.eprintln s!"no test {name}"; return 2
   let tests := match c.only with

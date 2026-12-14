@@ -5,14 +5,14 @@ import NumLeanNativeFalse.Host.Maps
 # The kernels of the port (NumLean `914bfce7`, NumLeanOpenCL `5bcacd4`) on the device
 
 Every method of the device algebra is a function of NumLean's kernel language that is generic in the scalar: the
-real algebra `tensorRingOpsOfKernels` (sums and dots by lanes, the matrix-vector product with the lanes chosen by
+real algebra `tensorRingOpsByLanes` (sums and dots by lanes, the matrix-vector product with the lanes chosen by
 the shape `Ops.gemvLanesD`, the register-blocked product and **the pipelined product `gemmPipe`** with the exact
 loads `Gemm.ExactOK` for blocks of 128 and 64), the complex algebra `Cx.tensorRingOpsLanes … (fused := true)` (the
 register-blocked complex product with **fused sums**, `cgemmRegBF`, `Cx.fusedDot`), the sum of a map by lanes with
 the tree at the loads (`Ops.mapSumByLanes`) and the fold of the maximum by segments (`Ops.mapMaxSeg2`). Its value is
 fixed by the semantics in the model of the device scalars, which is the host's for `+ - *`, `fma` and comparisons.
-So the same function at `Float32` on the host (NumLean's default `KernelOps`: the semantics) must give the same
-bits as the launch on the device, whatever the order of its sums (gap `device-text`):
+So the same function at `Float32` on the host (NumLean's default `KernelOps`: since rc2 the JIT, whose launches
+`Host/Jit.lean` compares with the semantics) must give the same bits as the launch on the device, whatever the order of its sums (gap `device-text`):
 
 * `device/port/ring32`, `ring64`: every method of the real algebra on sizes that pick each kernel (sums of 1 to
   100003 entries, `gemmNew` of `128³` and `64³` (pipelined), `256 x 128 x 64`, `130 x 66 x 33`, matrix-vector
@@ -24,7 +24,7 @@ bits as the launch on the device, whatever the order of its sums (gap `device-te
   associative on the device scalars: `CLFloat32.rmax_assoc`) on signed zeros, NaNs among zeros, subnormals and floats
   of every kind, from 1 to 10^6 + 3 entries, against the left fold on the host;
 * `device/port/cgemm-bound`: the fused complex product is promised only the rounding law of
-  `LawfulRoundingComplexTensorRingOps` (`Ops.Lemmas.cgemmNewLF_error_le`); its error at products whose terms cancel,
+  `LawfulRoundingComplexTensorRingOps` (`Ops.Lemmas.cgemmNewFused_error_le`); its error at products whose terms cancel,
   computed exactly in integers, against that bound;
 * `device/port/copies`: the device `TensorType` (copies by NumLean's kernels since NumLeanOpenCL `df81886`, global
   sizes rounded up to multiples of 64 behind a guard) at sizes around the multiples of 64, strided, with NaN payloads,
@@ -73,28 +73,28 @@ def against (host dev : List (String × UInt64)) (what : String) : Outcome :=
 def num32 (i : Nat) : Float32 := (num i).toFloat32
 
 def ring32 (_ : Unit) : Outcome :=
-  let host := probeBig (tensorRingOpsOfKernels (R := Float32) (Rs := Buffer Float32)) num32 (·.toBits.toUInt64) true
+  let host := probeBig (tensorRingOpsByLanes (R := Float32) (Rs := Buffer Float32) OpenCL.Tuning.current.f32) num32 (·.toBits.toUInt64) true
   let dev := probeBig deviceRingOps32 (fun i => (OpenCLType.toDevice (num32 i) : CLFloat32))
     (fun x => (OpenCLType.toHost x : Float32).toBits.toUInt64) true
-  against host dev "tensorRingOpsOfKernels at Float32"
+  against host dev "tensorRingOpsByLanes at Float32"
 
 def ring64 (_ : Unit) : Outcome :=
-  let host := probeBig (tensorRingOpsOfKernels (R := Float64) (Rs := Buffer Float64) true) num Float.toBits false
+  let host := probeBig (tensorRingOpsByLanes (R := Float64) (Rs := Buffer Float64) OpenCL.Tuning.current.f64) num Float.toBits false
   let dev := probeBig deviceRingOps64 (fun i => (OpenCLType.toDevice (num i) : CLFloat64))
     (fun x => (OpenCLType.toHost x : Float).toBits) false
-  against host dev "tensorRingOpsOfKernels true at Float64"
+  against host dev "tensorRingOpsByLanes at Float64"
 
 def cx32 (_ : Unit) : Outcome :=
-  let host := probeBig (Cx.tensorRingOpsLanes (R := Float32) (K := Complex32) (Ks := Buffer Complex32) false true) cnum32 bits32c false
+  let host := probeBig (Cx.tensorRingOpsLanes (R := Float32) (K := Complex32) (Ks := Buffer Complex32) OpenCL.Tuning.current.c32 true) cnum32 bits32c false
   let dev := probeBig deviceCxLanes32 (fun i => (OpenCLType.toDevice (cnum32 i) : CLComplex32))
     (fun z => bits32c (OpenCLType.toHost z)) false
-  against host dev "Cx.tensorRingOpsLanes false true at Complex32"
+  against host dev "Cx.tensorRingOpsLanes (fused) at Complex32"
 
 def cx64 (_ : Unit) : Outcome :=
-  let host := probeBig (Cx.tensorRingOpsLanes (R := Float64) (K := Complex64) (Ks := Buffer Complex64) true true) cnum64 bits64c false
+  let host := probeBig (Cx.tensorRingOpsLanes (R := Float64) (K := Complex64) (Ks := Buffer Complex64) OpenCL.Tuning.current.c64 true) cnum64 bits64c false
   let dev := probeBig deviceCxLanes64 (fun i => (OpenCLType.toDevice (cnum64 i) : CLComplex64))
     (fun z => bits64c (OpenCLType.toHost z)) false
-  against host dev "Cx.tensorRingOpsLanes true true at Complex64"
+  against host dev "Cx.tensorRingOpsLanes (fused) at Complex64"
 
 /-! ### The sum of a map -/
 
@@ -104,7 +104,7 @@ def mapSum32 (n : Nat) : Outcome :=
   let xD : CLFloat32^[n] := Tensor.ofHost x
   let dev : Float32 := OpenCLType.toHost (xD.mapSum fun v => v * v + 0.5)
   let k : MapExpr Float32 1 0 := .add (.mul (.var 0) (.var 0)) (.lit 0.5)
-  let host := (Ops.mapSumByLanes (reduceGroups n) k ![] x (Layout.id h(n)))[(0 : Fin 1)]
+  let host := (Ops.mapSumByLanes (reduceGroups OpenCL.Tuning.current.f32 n) k ![] x (Layout.id h(n)))[(0 : Fin 1)]
   if dev.toBits == host.toBits then .holds s!"{n}: {host}"
   else .refuted s!"x.mapSum (v * v + 0.5) of {n} entries: device {show32 dev}, Ops.mapSumByLanes on the host {show32 host}"
 
@@ -113,7 +113,7 @@ def mapSum64 (n : Nat) : Outcome :=
   let xD : CLFloat64^[n] := Tensor.ofHost x
   let dev : Float := OpenCLType.toHost (xD.mapSum fun v => v * v + 0.5)
   let k : MapExpr Float 1 0 := .add (.mul (.var 0) (.var 0)) (.lit 0.5)
-  let host := (Ops.mapSumByLanes (reduceGroups n) k ![] x (Layout.id h(n)))[(0 : Fin 1)]
+  let host := (Ops.mapSumByLanes (reduceGroups OpenCL.Tuning.current.f64 n) k ![] x (Layout.id h(n)))[(0 : Fin 1)]
   if dev.toBits == host.toBits then .holds s!"{n}: {host}"
   else .refuted s!"x.mapSum (v * v + 0.5) of {n} entries: device {show64 dev}, Ops.mapSumByLanes on the host {show64 host}"
 
@@ -181,7 +181,7 @@ def zint (i : Nat) : Int := ((i * 2654435761 + 12345) % 2097151 : Nat) - 1048575
 /-- A Gaussian integer `(a, b)` as an exact `Complex32` (both parts below `2^21`: exact at 24 bits). -/
 def cz32 (a b : Int) : Complex32 := ⟨Float32.ofInt a, Float32.ofInt b⟩
 
-/-- The bound of `cgemmNewLF_error_le` without its underflow terms (no product here is near the underflow), for
+/-- The bound of `cgemmNewFused_error_le` without its underflow terms (no product here is near the underflow), for
 `N` terms at unit roundoff `u`: `((1 + u)(1 + √2 γ₂)(1 + √2 γ_{N+1}) - 1) Σ |a_k| |b_k|` with `α = 1`. -/
 def cboundFactor (u : Float) (N : Nat) : Float :=
   let gamma (k : Nat) : Float := (Float.ofNat k * u) / (1 - Float.ofNat k * u)
@@ -231,7 +231,7 @@ def cgemmBound (I J Kd : Nat) : Outcome := Id.run do
         worst := ratio
         worstAt := s!"({i}, {j}): error {err}, bound {bound}, exact ({sr}, {si}), device ({z.re}, {z.im})"
   if worst ≤ 1 then return .holds s!"{I}x{J}x{Kd}: the largest error is {worst} of the bound, at {worstAt}"
-  else return .refuted s!"{I}x{J}x{Kd}: an error {worst} times the bound of cgemmNewLF_error_le, at {worstAt}"
+  else return .refuted s!"{I}x{J}x{Kd}: an error {worst} times the bound of cgemmNewFused_error_le, at {worstAt}"
 
 /-! ### Copies -/
 
@@ -298,21 +298,21 @@ def mk (loc name : String) (layer : Layer) (gap : Gap) (doc : String) (run : Uni
 
 def tests : List Test := [
   mk here% "ring32" .claimed Gaps.deviceText
-    "Every method of deviceRingOps32 (tensorRingOpsOfKernels: sums and dots by lanes of 1 to 100003 entries, gemmNew \
+    "Every method of deviceRingOps32 (tensorRingOpsByLanes: sums and dots by lanes of 1 to 100003 entries, gemmNew \
     of 1, 24^3, 64^3, 130 x 66 x 33, 128^3 and 256 x 128 x 64 (the pipelined product gemmPipe with the exact loads), \
-    gemvNew of 7 x 33 to 1000 x 64 (the lanes by the shape)) against the same function at Float32 on the host (the \
-    semantics of NumLean's default KernelOps): the value is fixed by the kernels, whatever the order of the sums."
+    gemvNew of 7 x 33 to 1000 x 64 (the lanes by the shape)) against the same function at Float32 on the host \
+    (NumLean's default KernelOps, the JIT): the value is fixed by the kernels, whatever the order of the sums."
     (target := trusted% KernelLang.deviceRingOps32 "launches of generated kernels") fun _ => do
     return ring32 (),
-  mk here% "ring64" .claimed Gaps.deviceText "The same for deviceRingOps64 (tensorRingOpsOfKernels true)."
+  mk here% "ring64" .claimed Gaps.deviceText "The same for deviceRingOps64 (tensorRingOpsByLanes with the table of Float64)."
     (target := trusted% KernelLang.deviceRingOps64 "launches of generated kernels") fun _ => do
     if ← hasFp64 then return ring64 () else return .skipped "no fp64",
   mk here% "complex32" .claimed Gaps.deviceText
-    "Every method of deviceCxLanes32 (Cx.tensorRingOpsLanes false true: the register-blocked complex product with \
+    "Every method of deviceCxLanes32 (Cx.tensorRingOpsLanes with fused sums: the register-blocked complex product with \
     fused sums, cgemmRegBF, Cx.fusedDot) against the same function at Complex32 on the host."
     (target := trusted% KernelLang.deviceCxLanes32 "launches of generated kernels") fun _ => do
     return cx32 (),
-  mk here% "complex64" .claimed Gaps.deviceText "The same for deviceCxLanes64 (Cx.tensorRingOpsLanes true true)."
+  mk here% "complex64" .claimed Gaps.deviceText "The same for deviceCxLanes64 (Cx.tensorRingOpsLanes with the table of Complex64)."
     (target := trusted% KernelLang.deviceCxLanes64 "launches of generated kernels") fun _ => do
     if ← hasFp64 then return cx64 () else return .skipped "no fp64",
   mk here% "map-sum" .claimed Gaps.deviceText
@@ -321,7 +321,7 @@ def tests : List Test := [
     (target := trusted% CLKernel.Lemmas.tensorMapSum_eq32 "the value of the instance") fun _ => do
     let r := [1, 1000, 32767, 32768, 32769, 200003].map fun n => (s!"Float32 {n}", mapSum32 n)
     if ← hasFp64 then return cases (r ++ [1000, 32769, 200003].map fun n => (s!"Float64 {n}", mapSum64 n))
-    else return cases r,
+    else return noteFp64 (cases r),
   mk here% "map-max" .exactCore Gaps.deviceText
     "maxEntry and minEntry on the device (Ops.mapMaxSeg2, the fold by segments, exactly the left fold because ROps.max \
     is associative on the device scalars) of 1 to 10^6 + 3 entries of signed zeros, NaNs among signed zeros, \
@@ -329,15 +329,17 @@ def tests : List Test := [
     against the left fold of ROps.max on the host."
     (target := trusted% CLKernel.Lemmas.tensorMapMax_eq_foldl32 "the maximum by segments")
     (breaks := ``CLKernel.Lemmas.tensorMapMax_eq_foldl32) fun _ => do
-    let bad := maxCases (← hasFp64)
-    return if bad.isEmpty then .holds "5 kinds of data, 7 sizes, Float32 and Float64, bit for bit"
+    let fp64 ← hasFp64
+    let bad := maxCases fp64
+    return if bad.isEmpty then
+        .holds s!"5 kinds of data, 7 sizes, {if fp64 then "Float32 and Float64" else "Float32 only (the device has no fp64)"}, bit for bit"
       else .refuted s!"{bad.length} cases: {bad.take 3}",
   mk here% "cgemm-bound" .lawful Gaps.deviceText
     "The fused complex product of deviceCxLanes32 (C = A B of Gaussian integers below 2^21 whose terms cancel in \
     pairs) against the exact product in integers: the error of every entry against the bound of \
-    Ops.Lemmas.cgemmNewLF_error_le (without its underflow terms)."
+    Ops.Lemmas.cgemmNewFused_error_le (without its underflow terms)."
     (target := trusted% KernelLang.deviceCxLanes32 "launches of generated kernels")
-    (breaks := ``Ops.Lemmas.cgemmNewLF_error_le) fun _ => do
+    (breaks := ``Ops.Lemmas.cgemmNewFused_error_le) fun _ => do
     let os := [cgemmBound 16 16 64, cgemmBound 64 64 256, cgemmBound 130 70 33]
     match os.find? (· matches .refuted _) with
     | some o => return o

@@ -52,17 +52,17 @@ def runTable (name : String) (tbl : List ((s : Nat) × Host.Code (Gen.gKernel (U
   return .holds s!"{name}: {tbl.length} kernels, {ran} launches compared, {slow} ran the semantics; refused by the attribute (no bound of their integers): {refused}"
 
 def tests : List Test := [
-  { name := "fuzz/seeds-1-50", loc := here%, target := target% KernelLang.Host.Compiled.store,
+  { name := "fuzz/seeds-1-50", loc := here%, target := target% KernelLang.Host.Compiled.trustedCall,
     breaks := some (theorem% KernelLang.Host.Compiled.Lemmas.runAt_eq), layer := .plumbing, gap := Gaps.printedC,
     doc := "Fifty random float-free kernels (integer arithmetic, branches, loops, loads through a buffer of \
       integers), compiled when this package is built, each launched over twelve pairs of parameters at the edges \
       of the machine integers against the semantics: a fuzzer of the code generator and of the integer analysis.",
     run := fun _ => runTable "seeds 1 to 50" tableA tableA.skipped },
-  { name := "fuzz/seeds-51-150", loc := here%, target := target% KernelLang.Host.Compiled.store,
+  { name := "fuzz/seeds-51-150", loc := here%, target := target% KernelLang.Host.Compiled.trustedCall,
     breaks := some (theorem% KernelLang.Host.Compiled.Lemmas.runAt_eq), layer := .plumbing, gap := Gaps.printedC,
     doc := "A hundred more random float-free kernels, seeds 51 to 150, as fuzz/seeds-1-50.",
     run := fun _ => runTable "seeds 51 to 150" tableB tableB.skipped },
-  { name := "fuzz/seeds-151-250", loc := here%, target := target% KernelLang.Host.Compiled.store,
+  { name := "fuzz/seeds-151-250", loc := here%, target := target% KernelLang.Host.Compiled.trustedCall,
     breaks := some (theorem% KernelLang.Host.Compiled.Lemmas.runAt_eq), layer := .plumbing, gap := Gaps.printedC,
     doc := "A hundred more random float-free kernels, seeds 151 to 250, as fuzz/seeds-1-50.",
     run := fun _ => runTable "seeds 151 to 250" tableC tableC.skipped }]

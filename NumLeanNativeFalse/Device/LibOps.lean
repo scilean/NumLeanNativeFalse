@@ -8,11 +8,11 @@ import NumLeanNativeFalse.Host.Tuning
 * **`LibOp` on the device** (gap `lib-op-text`): the kernels of `Host/LibOps.lean` launched on the device against
   their semantics on the device scalars (`onDeviceSem32`, `onDeviceSem64`): the unsigned operations and conversions
   at their edges, `ureal` of a `u64`, `fma` at the inputs where computing it in `double` rounds twice, `tanh` at its
-  extremes (the device's on both sides: `devFn .tanh`), and the small arrays of integers, which only a device
+  extremes (with `NUMLEAN_OPENCL_SCALAR_FN=device`, the device's on both sides), and the small arrays of integers, which only a device
   compiles.
 * **The device's functions are one function** (gap `device-fn`): a kernel that calls `exp`, `log`, `sin`, `cos`,
   `tanh` of literals, which the device compiler may fold with another library than the one it runs, against
-  `devFn` of the same arguments.
+  the device's scalar functions of the same arguments (a process with `NUMLEAN_OPENCL_SCALAR_FN=device`).
 * **Exact laws on the device**: `deviceCxRingOps32`, `…64` (NumLeanOpenCL's complex tensor algebra by generated
   kernels, `LawfulTensorRingOps`: the `Vector` specification bit for bit) and the ordered scatter-add of the device
   (`LawfulTensorScatterAddOps`, NumLean's kernel or the hand-written one where NumLean has none), against NumLean's
@@ -150,6 +150,21 @@ def sharedDevice (fp64 : Bool) : Outcome :=
   if bad.isEmpty then .holds "axpy, scal, mul, gemv on the device: every shared operand kept its values"
   else .refuted s!"an operand still in use changed: {bad}"
 
+/-- The inner tests, run with `NUMLEAN_OPENCL_SCALAR_FN=device`. -/
+def hidden : List Test := [
+  mk here% "inner/tanh" .plumbing Gaps.deviceFn "tanh in a kernel against tanh of the device scalars, in this process." fun _ => do
+    let r := [("Float32 edges", onDeviceSem32 tanhK () (AnyBuf.ofTensor (t32 tanhEdges32), ()) [tanhEdges32.size]),
+      ("Float32", onDeviceSem32 tanhK () (AnyBuf.ofTensor (floats32 1024 1), ()) [1024])]
+    if ← hasFp64 then
+      return cases (r ++ [("Float64 edges", onDeviceSem64 tanhK () (AnyBuf.ofTensor (t64 tanhEdges64), ()) [tanhEdges64.size])])
+    else return noteFp64 (cases r),
+  mk here% "inner/literals" .plumbing Gaps.deviceFn "Functions of literals in a kernel against the functions of the \
+    device scalars, in this process." fun _ => do
+    let n := 24
+    let r := [("Float32", onDeviceSem32 litFns () (AnyBuf.ofTensor (marks p32 n), ()) [n])]
+    if ← hasFp64 then return cases (r ++ [("Float64", onDeviceSem64 litFns () (AnyBuf.ofTensor (marks p64 n), ()) [n])])
+    else return noteFp64 (cases r)]
+
 def tests : List Test := [
   mk here% "in-place/shared-operand" .plumbing Gaps.deviceText
     "axpy, scal, mul and gemv (with beta) of the device instances (CL Float32, CL Complex32, CL Float64) on an operand \
@@ -175,7 +190,7 @@ def tests : List Test := [
     let n := u64ToFloat.size
     let r32 := onDeviceSem32 urealK () (AnyBuf.ofUInt64 t, ()) [n] "Float32"
     if ← hasFp64 then return cases [("Float32", r32), ("Float64", onDeviceSem64 urealK () (AnyBuf.ofUInt64 t, ()) [n] "Float64")]
-    else return r32,
+    else return noteFp64 r32,
   mk here% "lib-op/fma" .claimed Gaps.libOpText
     "fma(a, x, y) on the device at the triples where fma in double rounded to float gives other bits than a fused \
     float operation, and on floats of every kind, against CLFloat32.fma (the host's Float32.fma, one rounding)." fun _ => do
@@ -193,24 +208,18 @@ def tests : List Test := [
       let y64 := t64 (fmaHard64.map (·.2.2)).toArray
       return cases (r ++ [("Float64, hard cases", onDeviceSem64 fmaK () (AnyBuf.ofTensor a64, AnyBuf.ofTensor x64,
         AnyBuf.ofTensor y64, ()) [fmaHard64.length])])
-    else return cases r,
+    else return noteFp64 (cases r),
   mk here% "lib-op/tanh" .plumbing Gaps.deviceFn
-    "tanh(x) on the device at its extremes and on floats of every kind, against devFn .tanh of the device scalars (the \
-    device's tanh on both sides: one function)." fun _ => do
-    let r := [("Float32 edges", onDeviceSem32 tanhK () (AnyBuf.ofTensor (t32 tanhEdges32), ()) [tanhEdges32.size]),
-      ("Float32", onDeviceSem32 tanhK () (AnyBuf.ofTensor (floats32 1024 1), ()) [1024])]
-    if ← hasFp64 then
-      return cases (r ++ [("Float64 edges", onDeviceSem64 tanhK () (AnyBuf.ofTensor (t64 tanhEdges64), ()) [tanhEdges64.size])])
-    else return cases r,
+    "tanh(x) on the device at its extremes and on floats of every kind, against tanh of the device scalars in a \
+    process with NUMLEAN_OPENCL_SCALAR_FN=device (the device's on both sides: one function)." fun _ =>
+    Tuning.inChild "device/inner/tanh" #[("NUMLEAN_OPENCL_SCALAR_FN", some "device")],
   mk here% "device-fn/literals" .plumbing Gaps.deviceFn
     "exp, log, sin, cos, tanh of literals in a kernel (exp(0.7), sin(1e5), tanh(-9.2), …), which the device compiler \
-    may fold when it builds the kernel, against devFn of the same arguments evaluated by the device at run time. \
-    Refuted on the NVIDIA RTX 5070 Ti before NumLeanOpenCL 5bcacd4 (Certified/DeviceFnLiteral, in the history); since \
-    then an argument that reads no memory passes through a volatile local (k_opq), which the compiler does not fold." fun _ => do
-    let n := 24
-    let r := [("Float32", onDeviceSem32 litFns () (AnyBuf.ofTensor (marks p32 n), ()) [n])]
-    if ← hasFp64 then return cases (r ++ [("Float64", onDeviceSem64 litFns () (AnyBuf.ofTensor (marks p64 n), ()) [n])])
-    else return cases r,
+    may fold when it builds the kernel, against the device's scalar functions of the same arguments at run time (a \
+    process with NUMLEAN_OPENCL_SCALAR_FN=device). Refuted on the NVIDIA RTX 5070 Ti before NumLeanOpenCL 5bcacd4; \
+    since then an argument that reads no memory passes through a volatile local (k_opq), which the compiler does \
+    not fold." fun _ =>
+    Tuning.inChild "device/inner/literals" #[("NUMLEAN_OPENCL_SCALAR_FN", some "device")],
   mk here% "exact/complex-ring32" .exactCore Gaps.deviceText
     "Every method of deviceCxRingOps32 (NumLeanOpenCL's complex tensor algebra by generated kernels, whose laws are \
     LawfulTensorRingOps: the Vector specification bit for bit) on 1000 entries and 24 x 24 matrices of values of \
@@ -237,6 +246,6 @@ def tests : List Test := [
     if ← hasFp64 then
       return cases (r ++ [("into one 64", scatterExact64 (Layout.id h(5000)) (Tuning.toSeven 5000) "5000 into 7, Float64"),
         ("diagonals 64", scatterExact64 (Layout.rowMajor (h(400).prod h(400))) (diagonals 400) "diagonals 400 x 400, Float64")])
-    else return cases r]
+    else return noteFp64 (cases r)]
 
 end NumLeanNativeFalse.DeviceLibOps

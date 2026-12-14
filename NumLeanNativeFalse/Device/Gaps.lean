@@ -3,11 +3,12 @@ import NumLeanNativeFalse.Device.Util
 /-!
 # The gaps of the OpenCL backend
 
-What NumLeanOpenCL (`main` at `5bcacd4`) believes without a proof. Its trusted base is stated once, in
+What NumLeanOpenCL (`v4.37.0-rc2`, 9a5d610) believes without a proof. Its trusted base is stated once, in
 `NumLeanOpenCL/Kernel/Run.lean`: that one launch of the text of `Kernel.toOpenCL k`, bound as `DevPlan.launch`
 binds it, with the integers that `Kernel.deviceWidth` chose, stores what `Kernel.evalAll` computes at `CL K`. Since
 `4996648` a buffer of integers on the device is its storage with a handle typed by its contents, a runtime that
-cannot start stops the program, and the elementary functions of the device scalars are the device's (`devFn`).
+cannot start stops the program; the elementary functions of the device scalars were the device's own (`devFn`) up
+to `5bcacd4` and are logically the host's again (`deviceFn`).
 Since `5bcacd4` every method of the device algebras, maps and copies is a kernel of NumLean's language, an argument
 of an elementary function that reads no memory passes through a `volatile` (`k_opq`), and the driver rounds the global
 size of a guarded launch up to a multiple of 64.
@@ -16,6 +17,15 @@ size of a guarded launch up to a multiple of 64.
 namespace NumLeanNativeFalse.Gaps
 
 open NumLean NumLean.KernelLang
+
+/-- The gap `int-buffer-storage` on the device: the handles of device buffers of integers. -/
+def deviceIntBuffer : Gap :=
+  { intBufferStorage with
+    id := "device-int-buffer"
+    claim := "The integers a device kernel reads from a buffer are the ones the semantics reads, and are inside it"
+    decls := [trusted% KernelLang.DevInts "an opaque handle of a device buffer, indexed by its contents",
+      target% CLBuffer.devInts32, target% CLBuffer.devInts64, target% CLBuffer.devIntsU32,
+      target% CLBuffer.devIntsU64] }
 
 /-- The OpenCL text of a kernel is the output of a printer, launched by a driver. -/
 def deviceText : Gap where
@@ -81,19 +91,21 @@ def deviceScalar : Gap where
   decls := [trusted% CLFloat32 "logically the host scalar", target% CLFloat32.add, target% CLFloat32.div,
     target% CLFloat32.sqrt]
 
-/-- The device's elementary functions are one function. -/
+/-- The device's elementary functions against the host's, which are their logical bodies. -/
 def deviceFn : Gap where
   id := "device-fn"
-  claim := "The device's elementary function f (CLFloat32.devFn f) is one function: every evaluation of f x on the device gives the same bits"
+  claim := "exp, log, sin, … of the device scalars, alone and inside a device kernel, give the bits of the host's functions"
   kind := "model of the device"
-  doc := "Since NumLeanOpenCL 4996648 exp, log, sin, cos, tanh, … of the device scalars are logically devFn f, an \
-    opaque function with no law, and at run time the device's built-in: in the scalar kernel of a host or of a \
-    pending operand (devApply), and in a printed kernel that calls it. The belief is that these are one function: \
-    the same built-in, compiled the same way, never folded by the device compiler with another library (a \
-    constant argument) or replaced by a faster approximation in one context and not the other. Since NumLeanOpenCL \
-    5bcacd4 (NumLean 97be27ec) an argument that reads no memory is passed through a volatile local (k_opq), so that \
-    the device compiler cannot fold the call."
-  decls := [target% CLFloat32.devFn, target% CLFloat64.devFn, target% KernelLang.launchCL]
-  status := "belief (NumLeanOpenCL 4996648); folding of literals closed by 5bcacd4 (k_opq)"
+  doc := "The logical body of an elementary function of a device scalar is the host's function of its value \
+    (CLFloat32.toHost_exp : (exp a).toHost = Float32.exp a.toHost). A scalar runs it on the host, so it holds there, \
+    unless NUMLEAN_OPENCL_SCALAR_FN=device. A device kernel that calls exp, log, sin, cos, tanh or pow runs the \
+    device's built-in, whose last bit no standard fixes, and its semantics at CL K is the host's function: \
+    NumLeanOpenCL documents that the trusted base is unsound there (scalarFnOnDevice, \
+    docs/design/device-scalars.md, decision of 2026-11-23). From 4996648 to 5bcacd4 the functions were an opaque \
+    devFn f, the device's own, and these kernels agreed with it. With NUMLEAN_OPENCL_SCALAR_FN=device both sides are \
+    the device's: there they must be one function, also for literals (k_opq)."
+  decls := [target% CLFloat32.exp, target% CLFloat64.exp, trusted% scalarFnOnDevice "reads NUMLEAN_OPENCL_SCALAR_FN, in C",
+    target% KernelLang.launchCL]
+  status := "open, documented (NumLeanOpenCL docs/design/device-scalars.md: accepted on 2026-11-23)"
 
 end NumLeanNativeFalse.Gaps

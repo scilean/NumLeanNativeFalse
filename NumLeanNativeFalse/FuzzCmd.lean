@@ -1,5 +1,5 @@
 import NumLeanNativeFalse.Gen
-import NumLean.Kernel.Host.Attr
+import NumLean.Kernel.Host.Extern.Attr
 
 /-!
 # `fuzz_kernels`: random kernels compiled when the module is compiled

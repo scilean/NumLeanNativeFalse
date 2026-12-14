@@ -1,19 +1,16 @@
 import NumLean
-import NumLean.Kernel.Host.Attr
+import NumLean.Kernel.Host.Extern.Attr
 
 /-!
-# Kernels compiled by a package with `-ffinite-math-only`: no NaNs and no infinities
+# The kernels of the `compile-flags` tests
 
-This module is in the library `MisconfiguredFinite` (`lakefile.lean`), compiled with `-ffinite-math-only` added to the flags. The kernels are
-those of `Misconfigured/FastMath.lean`. NumLean prints its pragmas of clang at the start of every body
-(`float_control(precise, on)`, `fp contract(off)`, `fp reassociate(off)`, NumLean `97be27ec`); these flags test what
-they cover.
+`misconfigured_kernels` declares them in the module that uses it, so that their C is compiled with the flags of
+that module's library (`lakefile.lean`). Each is an expression that a flag of the C compiler changes.
 -/
 
-namespace MisconfiguredFinite
-
-open NumLean NumLean.KernelLang
-
+open NumLean NumLean.KernelLang in
+set_option hygiene false in
+macro "misconfigured_kernels" : command => `(
 /-- `x * y + x`: contraction into a fused multiply-add. -/
 @[kernel_extern] def mulAdd : ElemKernel .real := kernel% [x, y] => return x[gid] * y[gid] + x[gid]
 
@@ -39,4 +36,10 @@ open NumLean NumLean.KernelLang
 /-- `x * 1e300 - x * 1e300`: `inf - inf` is a NaN; with "no infinities" the compiler may fold it to `0`. -/
 @[kernel_extern] def infSub : ElemKernel .real := kernel% [x, y] => return x[gid] * 1e300 - x[gid] * 1e300
 
-end MisconfiguredFinite
+/-- `exp x`: a compiler that is told of a library of vector functions may call it instead of `exp`. -/
+@[kernel_extern] def expK : ElemKernel .real := kernel% [x, y] => return exp(x[gid])
+
+/-- `x ^ 7`: printed as a call of `pow`, which has a vector version too. -/
+@[kernel_extern] def powK : ElemKernel .real :=
+  { sig := { params := [], bufs := [.real, .real] }, body := .ret (.runa (.npow 7) (.load .here .gid)) }
+)

@@ -88,8 +88,8 @@ def onDevice64 {out : Ty} (k : ElemKernel out) (params : Env Float k.sig.params)
   compare64 spec (arr64 d) (if what.isEmpty then s!"Float64, {gdims}" else what)
 
 /-- **A per-element kernel on the device against its semantics on the device scalars** (`Kernel.evalTensor` at
-`CL Float32`), for kernels whose meaning involves the device's own functions (`devFn`: `exp`, `tanh`, …): the
-semantics evaluates them on the device, one scalar kernel per call. -/
+`CL Float32`), for kernels with elementary functions: the semantics calls those of the device scalars, which run on
+the host, or on the device with `NUMLEAN_OPENCL_SCALAR_FN=device`, one scalar kernel per call. -/
 def onDeviceSem32 {out : Ty} (k : ElemKernel out) (params : Env Float32 k.sig.params) (ins : Ins Float32 k.sig.bufs)
     (gdims : List Nat) (what : String := "") : Outcome :=
   let pD := envToDev32 k.sig.params params
@@ -109,10 +109,15 @@ def onDeviceSem64 {out : Ty} (k : ElemKernel out) (params : Env Float k.sig.para
   let d : Tensor (CL Float64) (Fin m) := k.runFlat pD iD gdims
   compare64 (arr64 spec) (arr64 d) (if what.isEmpty then s!"Float64, {gdims}, semantics on the device scalars" else what)
 
-/-- Whether the selected device computes in double precision (its description says `fp64`, or a launch at
-`Float64` gives the right bits for a sum). -/
+/-- Whether the selected device computes in double precision (the line `fp64 …: yes` of its description). A kernel
+at `Float64` stops the program on a device without it. -/
 def hasFp64 : IO Bool := do
   let info ← try NumLean.OpenCL.deviceInfo catch _ => pure ""
-  return !((info.toLower.splitOn "fp64: no").length > 1)
+  return (info.splitOn "\n").any fun l => l.startsWith "fp64" && l.endsWith "yes"
+
+/-- Says in a result that the `Float64` half of a test did not run. -/
+def noteFp64 : Outcome → Outcome
+  | .holds d => .holds s!"{d}; Float32 only (the device has no fp64)"
+  | o => o
 
 end NumLeanNativeFalse

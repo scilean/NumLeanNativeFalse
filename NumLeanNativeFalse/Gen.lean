@@ -92,56 +92,74 @@ def clamp {Γ : List Ty} (s : UInt64) (e : Expr S Γ .int) (wide : Bool := false
   | _ => .ibin .min (.ibin .max e (.litInt (oneOf s 1 0 [-2147483648, -4611686018427387904, -3000000000])))
       (.litInt (oneOf s 2 9 [2147483647, 4611686018427387904, 3000000000]))
 
+/-- The leaves of `gInt`. -/
+def leafInt (Γ : List Ty) (s : UInt64) : Expr S Γ .int :=
+  let vs := (intVars Γ).map Expr.var
+  match ch s 1 8 with
+  | 0 => .param V.p0
+  | 1 => .param V.p1
+  | 2 => V.gid
+  | 3 => if ch s 2 2 == 0 then .len V.b0 else .len V.bi
+  | 4 => .litInt (gLit (sub s 2))
+  | _ => oneOf s 3 (.litInt (gLit (sub s 2))) vs
+
+/-- The leaves of `gBool`. -/
+def leafBool (Γ : List Ty) (s : UInt64) : Expr S Γ .bool :=
+  let vs := (boolVars Γ).map Expr.var
+  match ch s 1 4 with
+  | 0 => .litBool (ch s 2 2 == 0)
+  | 1 => .param V.pb
+  | _ => oneOf s 3 (.icmp .lt V.gid (.litInt (gLit (sub s 2)))) vs
+
+/-- The leaves of `gReal`. -/
+def leafReal (Γ : List Ty) (s : UInt64) : Expr S Γ .real :=
+  let vs := (realVars Γ).map Expr.var
+  match ch s 1 4 with
+  | 0 => .litNat (ch s 2 100)
+  | 1 => .load V.b0 V.gid
+  | _ => oneOf s 3 (.load V.b2 V.gid) vs
+
+/-! Structural recursion on the depth, not `partial`: a `partial` function is an opaque constant with an
+`implemented_by`, and `@[kernel_extern]` refuses a kernel whose definition reaches one. -/
+
 mutual
 
-partial def gInt (Γ : List Ty) (d : Nat) (s : UInt64) : Expr S Γ .int :=
-  if d == 0 || ch s 0 4 == 0 then
-    let vs := (intVars Γ).map Expr.var
-    match ch s 1 8 with
-    | 0 => .param V.p0
-    | 1 => .param V.p1
-    | 2 => V.gid
-    | 3 => if ch s 2 2 == 0 then .len V.b0 else .len V.bi
-    | 4 => .litInt (gLit (sub s 2))
-    | _ => oneOf s 3 (.litInt (gLit (sub s 2))) vs
-  else
+def gInt (Γ : List Ty) : Nat → UInt64 → Expr S Γ .int
+  | 0, s => leafInt V Γ s
+  | d + 1, s =>
+    if ch s 0 4 == 0 then leafInt V Γ s else
     match ch s 1 12 with
-    | 0 => .ineg (gInt Γ (d - 1) (sub s 1))
-    | 1 => .load V.bi (gInt Γ (d - 1) (sub s 1))
-    | 2 => .select (gBool Γ (d - 1) (sub s 1)) (gInt Γ (d - 1) (sub s 2)) (gInt Γ (d - 1) (sub s 3))
-    | 3 | 4 => clamp V (sub s 4) (gInt Γ (d - 1) (sub s 1))
-    | _ => .ibin (oneOf s 2 .add iops) (gInt Γ (d - 1) (sub s 1)) (gInt Γ (d - 1) (sub s 2))
+    | 0 => .ineg (gInt Γ d (sub s 1))
+    | 1 => .load V.bi (gInt Γ d (sub s 1))
+    | 2 => .select (gBool Γ d (sub s 1)) (gInt Γ d (sub s 2)) (gInt Γ d (sub s 3))
+    | 3 | 4 => clamp V (sub s 4) (gInt Γ d (sub s 1))
+    | _ => .ibin (oneOf s 2 .add iops) (gInt Γ d (sub s 1)) (gInt Γ d (sub s 2))
+termination_by structural d => d
 
-partial def gBool (Γ : List Ty) (d : Nat) (s : UInt64) : Expr S Γ .bool :=
-  if d == 0 || ch s 0 5 == 0 then
-    let vs := (boolVars Γ).map Expr.var
-    match ch s 1 4 with
-    | 0 => .litBool (ch s 2 2 == 0)
-    | 1 => .param V.pb
-    | _ => oneOf s 3 (.icmp .lt V.gid (.litInt (gLit (sub s 2)))) vs
-  else
+def gBool (Γ : List Ty) : Nat → UInt64 → Expr S Γ .bool
+  | 0, s => leafBool V Γ s
+  | d + 1, s =>
+    if ch s 0 5 == 0 then leafBool V Γ s else
     match ch s 1 8 with
-    | 0 => .not (gBool Γ (d - 1) (sub s 1))
-    | 1 => .and (gBool Γ (d - 1) (sub s 1)) (gBool Γ (d - 1) (sub s 2))
-    | 2 => .or (gBool Γ (d - 1) (sub s 1)) (gBool Γ (d - 1) (sub s 2))
-    | 3 => .rcmp (oneOf s 2 .lt cmps) (gReal Γ (d - 1) (sub s 1)) (gReal Γ (d - 1) (sub s 2))
-    | _ => .icmp (oneOf s 2 .lt cmps) (gInt Γ (d - 1) (sub s 1)) (gInt Γ (d - 1) (sub s 2))
+    | 0 => .not (gBool Γ d (sub s 1))
+    | 1 => .and (gBool Γ d (sub s 1)) (gBool Γ d (sub s 2))
+    | 2 => .or (gBool Γ d (sub s 1)) (gBool Γ d (sub s 2))
+    | 3 => .rcmp (oneOf s 2 .lt cmps) (gReal Γ d (sub s 1)) (gReal Γ d (sub s 2))
+    | _ => .icmp (oneOf s 2 .lt cmps) (gInt Γ d (sub s 1)) (gInt Γ d (sub s 2))
+termination_by structural d => d
 
-partial def gReal (Γ : List Ty) (d : Nat) (s : UInt64) : Expr S Γ .real :=
-  if d == 0 || ch s 0 5 == 0 then
-    let vs := (realVars Γ).map Expr.var
-    match ch s 1 4 with
-    | 0 => .litNat (ch s 2 100)
-    | 1 => .load V.b0 V.gid
-    | _ => oneOf s 3 (.load V.b2 V.gid) vs
-  else
+def gReal (Γ : List Ty) : Nat → UInt64 → Expr S Γ .real
+  | 0, s => leafReal V Γ s
+  | d + 1, s =>
+    if ch s 0 5 == 0 then leafReal V Γ s else
     match ch s 1 9 with
-    | 0 | 1 => .load V.b0 (gInt Γ (d - 1) (sub s 1))
-    | 2 => .load V.b2 (gInt Γ (d - 1) (sub s 1))
-    | 3 | 4 => .toReal (.ibin .mod (gInt Γ (d - 1) (sub s 1)) (.litInt 4096))
-    | 6 => .rbin (oneOf s 2 .min rmm) (gReal Γ (d - 1) (sub s 1)) (gReal Γ (d - 1) (sub s 2))
-    | 7 => .runa (oneOf s 2 .neg rna) (gReal Γ (d - 1) (sub s 1))
-    | _ => .select (gBool Γ (d - 1) (sub s 1)) (gReal Γ (d - 1) (sub s 2)) (gReal Γ (d - 1) (sub s 3))
+    | 0 | 1 => .load V.b0 (gInt Γ d (sub s 1))
+    | 2 => .load V.b2 (gInt Γ d (sub s 1))
+    | 3 | 4 => .toReal (.ibin .mod (gInt Γ d (sub s 1)) (.litInt 4096))
+    | 6 => .rbin (oneOf s 2 .min rmm) (gReal Γ d (sub s 1)) (gReal Γ d (sub s 2))
+    | 7 => .runa (oneOf s 2 .neg rna) (gReal Γ d (sub s 1))
+    | _ => .select (gBool Γ d (sub s 1)) (gReal Γ d (sub s 2)) (gReal Γ d (sub s 3))
+termination_by structural d => d
 
 end
 
@@ -169,17 +187,20 @@ def gAssign (Γ : List Ty) (d : Nat) (inLoop : Bool) (s : UInt64) : Stmt S Γ :=
     | some v => .assign v (gBool V Γ d (sub s 1))
     | none => .skip
 
-mutual
+/-- One to three statements of the generator `g`. -/
+def seqOf {Γ : List Ty} (g : UInt64 → Stmt S Γ) (s : UInt64) : Stmt S Γ :=
+  let k := ch s 0 3
+  (List.range k).foldl (fun acc i => .seq acc (g (sub s (i.toUInt64 + 2)))) (g (sub s 1))
 
-partial def gStmt (Γ : List Ty) (d loops : Nat) (s : UInt64) : Stmt S Γ :=
-  if d == 0 then gAssign V Γ 2 (loops > 0) (sub s 1)
-  else
+def gStmt : Nat → (Γ : List Ty) → (loops : Nat) → UInt64 → Stmt S Γ
+  | 0, Γ, loops, s => gAssign V Γ 2 (loops > 0) (sub s 1)
+  | d + 1, Γ, loops, s =>
     match ch s 0 10 with
     | 0 | 1 | 2 => gAssign V Γ 3 (loops > 0) (sub s 1)
-    | 3 => .seq (gStmt Γ (d - 1) loops (sub s 1)) (gStmt Γ (d - 1) loops (sub s 2))
-    | 4 => .ite (gBool V Γ 2 (sub s 1)) (gStmt Γ (d - 1) loops (sub s 2)) (gStmt Γ (d - 1) loops (sub s 3))
-    | 5 => .letMut (gAssignInt V Γ 2 (loops > 0) (sub s 1)) (gSeq (.int :: Γ) (d - 1) loops (sub s 2))
-    | 6 => .letMut (gReal V Γ 2 (sub s 1)) (gSeq (.real :: Γ) (d - 1) loops (sub s 2))
+    | 3 => .seq (gStmt d Γ loops (sub s 1)) (gStmt d Γ loops (sub s 2))
+    | 4 => .ite (gBool V Γ 2 (sub s 1)) (gStmt d Γ loops (sub s 2)) (gStmt d Γ loops (sub s 3))
+    | 5 => .letMut (gAssignInt V Γ 2 (loops > 0) (sub s 1)) (seqOf (gStmt d (.int :: Γ) loops) (sub s 2))
+    | 6 => .letMut (gReal V Γ 2 (sub s 1)) (seqOf (gStmt d (.real :: Γ) loops) (sub s 2))
     | 7 | 8 =>
       if loops ≥ 2 then gAssign V Γ 3 true (sub s 1)
       else
@@ -192,14 +213,10 @@ partial def gStmt (Γ : List Ty) (d loops : Nat) (s : UInt64) : Stmt S Γ :=
           | 1 => .ibin .min (gInt V Γ 2 (sub s 7)) (.ibin .add lo (.litInt (oneOf s 6 5 [1, 3, 5])))
           | 2 => .ibin .add lo (.ibin .mod (gInt V Γ 1 (sub s 7)) (.litInt 5))
           | _ => .ibin .min (.param V.p0) (.ibin .add lo (.litInt 6))
-        .forRange lo hi (gSeq (.int :: Γ) (d - 1) (loops + 1) (sub s 8))
-    | _ => .letMut (gBool V Γ 2 (sub s 1)) (gSeq (.bool :: Γ) (d - 1) loops (sub s 2))
+        .forRange lo hi (seqOf (gStmt d (.int :: Γ) (loops + 1)) (sub s 8))
+    | _ => .letMut (gBool V Γ 2 (sub s 1)) (seqOf (gStmt d (.bool :: Γ) loops) (sub s 2))
 
-partial def gSeq (Γ : List Ty) (d loops : Nat) (s : UInt64) : Stmt S Γ :=
-  let k := ch s 0 3
-  (List.range k).foldl (fun acc i => .seq acc (gStmt Γ d loops (sub s (i.toUInt64 + 2)))) (gStmt Γ d loops (sub s 1))
-
-end
+def gSeq (Γ : List Ty) (d loops : Nat) (s : UInt64) : Stmt S Γ := seqOf (gStmt V d Γ loops) s
 
 end
 

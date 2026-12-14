@@ -4,7 +4,7 @@ import NumLeanNativeFalse.Kernels
 /-!
 # What a launch is handed: a compiled kernel and buffers that are not what they say
 
-`Host.Compiled.store` runs the C on what it is given. Two things it is given used to be believed, not checked:
+`Host.Compiled.trustedCall` runs the C on what it is given. Two things it is given used to be believed, not checked:
 
 * the value of `Host.Compiled`, whose calls `call32`, `call64` are believed to be the C of its kernel
   (gap `compiled-provenance`). Since NumLean `689934b8` it carries a `Host.Cert`, an opaque type that only trusted
@@ -24,7 +24,7 @@ open NumLean NumLean.KernelLang NumLean.Tensor Kernels
 
 def mk (loc name : String) (gap : Gap) (doc : String) (run : Unit → IO Outcome) (certified : Option String := none)
     (assumes : Option String := none) : Test :=
-  { name := s!"forged/{name}", target := target% KernelLang.Host.Compiled.store,
+  { name := s!"forged/{name}", target := target% KernelLang.Host.Compiled.trustedCall,
     breaks := some (theorem% KernelLang.Host.Compiled.Lemmas.runAt_eq), layer := .plumbing, gap, doc, run, loc,
     certified, assumes }
 
@@ -42,10 +42,10 @@ example : Host.Compiled Float32 where
   lit := Host.Plan.of copy.toKernel
   litOK := fun _ => (Host.Plan.of copy.toKernel).same (Host.Plan.of copy.toKernel)
   litOK_eq := rfl
-  test0 := fun params ins gdims m => (Host.Plan.of copy.toKernel).test copy.toKernel params ins gdims 0 m
-  test0_eq := fun _ _ _ _ => rfl
-  call32 := fun out _ _ _ _ _ _ _ => out
-  call64 := fun out _ _ _ _ _ _ _ => out
+  test0 := fun params ins gdims m proved => (Host.Plan.of copy.toKernel).test copy.toKernel params ins gdims 0 m proved
+  test0_eq := fun _ _ _ _ _ => rfl
+  call32 := fun out _ _ _ _ _ _ _ _ => out
+  call64 := fun out _ _ _ _ _ _ _ _ => out
 
 /-- The attribute's certificate is indexed by its kernel and its calls (the positive control: it is one for its
 own), and it is no certificate for the calls of another kernel (below). -/
@@ -57,7 +57,7 @@ example : True := by
   trivial
 
 /-- The calls of a `Host.Compiled` made by hand: the output, untouched. -/
-def idCall : Host.Call copy.toKernel Float32 := fun out _ _ _ _ _ _ _ => out
+def idCall : Host.Call copy.toKernel Float32 := fun out _ _ _ _ _ _ _ _ => out
 
 -- `cert-by-choice`: `Host.Cert` is `Nonempty`, but a certificate by `Classical.choice` is no code.
 /--
@@ -82,8 +82,8 @@ def forgedCompiled : Host.Compiled Float32 where
   lit := Host.Plan.of copy.toKernel
   litOK := fun _ => (Host.Plan.of copy.toKernel).same (Host.Plan.of copy.toKernel)
   litOK_eq := rfl
-  test0 := fun params ins gdims m => (Host.Plan.of copy.toKernel).test copy.toKernel params ins gdims 0 m
-  test0_eq := fun _ _ _ _ => rfl
+  test0 := fun params ins gdims m proved => (Host.Plan.of copy.toKernel).test copy.toKernel params ins gdims 0 m proved
+  test0_eq := fun _ _ _ _ _ => rfl
   call32 := idCall
   call64 := idCall
   cert := userCert

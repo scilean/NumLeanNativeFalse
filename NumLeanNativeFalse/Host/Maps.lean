@@ -154,7 +154,7 @@ def maxData32 (kind n : Nat) : Float32^[n + 1] :=
   | 2 => r[i]
   | _ => -(1.0 / 0.0)
 
-/-! ### The inner tests (in a process with a tuning table) -/
+/-! ### The inner tests (in a process with a setting) -/
 
 def bad (what : String) (l : List Nat) : List String := if l.isEmpty then [] else [s!"{what} at {l.take 4} ({l.length})"]
 
@@ -290,17 +290,18 @@ def mk (loc name : String) (layer : Layer) (gap : Gap) (target : Target) (breaks
 
 def hidden : List Test := [
   mk here% "maps/inner/real" .plumbing Gaps.mapCode (trusted% KernelLang.Host.MapCode.compileAt "compiles the tree at the call site") none
-    "Maps and zips at Float64 and Float32 in this process's tables." realInner,
+    "Maps and zips at Float64 and Float32 in this process." realInner,
   mk here% "maps/inner/complex" .plumbing Gaps.mapCode (trusted% KernelLang.Host.MapCode.compileAt "compiles the tree at the call site") none
-    "Complex maps and zips in this process's tables." complexInner,
+    "Complex maps and zips in this process." complexInner,
   mk here% "maps/inner/max" .plumbing Gaps.mapCode (trusted% KernelLang.Host.maxVar64 "the compiled fold of the library") none
-    "maxEntry, minEntry in this process's tables." maxInner]
+    "maxEntry, minEntry in this process." maxInner]
 
-def under3 (inner : String) : IO Outcome := do
-  let d ← Tuning.under inner "default"
-  let k ← Tuning.under inner "kernel"
-  let g ← Tuning.under inner "generic"
-  return cases [("default table", d), ("every call compiled", k), ("every call to NumLean's loops", g)]
+def under4 (inner : String) : IO Outcome := do
+  let mut out := []
+  for (what, setting) in [("default", "default"), ("the JIT off", "jit-off"), ("one thread", "serial"),
+      ("7 threads", "team")] do
+    out := out ++ [(what, ← Tuning.under inner setting)]
+  return cases out
 
 def tests : List Test := [
   mk here% "maps/real" .exactCore Gaps.mapCode (trusted% KernelLang.Host.MapCode.compileAt "compiles the tree at the call site")
@@ -308,17 +309,17 @@ def tests : List Test := [
     "x.map f and x.zipWith f y at Float64 and Float32 for f of every constructor of the tree (+ - * /, abs, sqrt, exp, \
     log, sin, cos, min, max, literals, captured scalars; elementary functions of literals; sums where a fused or \
     reassociated evaluation gives other bits), on 300 and 5000 floats of every kind, against Tensor.ofFn of the same \
-    lambda, under the default table, a table that sends every call to the compiled code and one that sends none."
-    fun _ => under3 "maps/inner/real",
+    lambda, in processes with the default settings, the JIT off, one thread and 7 threads."
+    fun _ => under4 "maps/inner/real",
   mk here% "maps/complex" .exactCore Gaps.mapCode (trusted% KernelLang.Host.MapCode.compileAt "compiles the tree at the call site")
     (some ``Host.Lemmas.toVector_cmapRunFn₁)
     "x.cmap f and x.czipWith f y at Complex64 and Complex32 (complex + - * /, star, make, cabs, re) on parts of every \
-    kind, against Tensor.ofFn of the same lambda, under the three tables." fun _ => under3 "maps/inner/complex",
+    kind, against Tensor.ofFn of the same lambda, in the same four processes." fun _ => under4 "maps/inner/complex",
   mk here% "maps/max-entry" .exactCore Gaps.mapCode (trusted% KernelLang.Host.maxVar64 "the compiled fold of the library")
-    (some ``Ops.Lemmas.mapMaxR_eq_foldl)
+    (some ``Ops.Lemmas.mapMax_eq_foldl)
     "maxEntry and minEntry at Float64 and Float32 of 1 to 5000 entries (signed zeros only, NaNs among signed zeros, \
-    floats of every kind, -inf only) against the left fold of ROps.max (Fin.foldl), under the three tables." fun _ =>
-    under3 "maps/inner/max",
+    floats of every kind, -inf only) against the left fold of ROps.max (Fin.foldl), in the same four processes." fun _ =>
+    under4 "maps/inner/max",
   mk here% "uninit/fresh-outputs" .plumbing Gaps.uninitStorage (target% Buffer.withUninit)
     (some ``Host.Code.Lemmas.runNew_eq)
     "Every compiled kernel of the fuzzer, 12 parameter sets each, launched into a fresh output (ElemKernel.runFlatHost: \

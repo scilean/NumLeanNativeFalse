@@ -1,6 +1,7 @@
 import NumLeanNativeFalse.Device.Gaps
 import NumLeanNativeFalse.Host.Printed
 import NumLeanNativeFalse.Host.Integers
+import NumLeanNativeFalse.Host.Tuning
 
 /-!
 # The printed OpenCL against the semantics
@@ -124,9 +125,9 @@ def both (k : ElemKernel .real) (h : k.sig.bufs = [.real, .real]) (hp : k.sig.pa
   let r32 := onDevice32 k (hp ▸ ()) ins32 [n] s!"Float32, {n} values"
   if ← hasFp64 then
     return cases [("Float32", r32), ("Float64", onDevice64 k (hp ▸ ()) ins64 [n] s!"Float64, {n} values")]
-  else return r32
+  else return noteFp64 r32
 
-/-- A kernel of two buffers of reals at both precisions against its semantics on the device scalars (`devFn`). -/
+/-- A kernel of two buffers of reals at both precisions against its semantics on the device scalars. -/
 def bothSem (k : ElemKernel .real) (h : k.sig.bufs = [.real, .real]) (hp : k.sig.params = []) : IO Outcome := do
   let n := 1024
   let ins32 : Ins Float32 k.sig.bufs := h ▸ ((AnyBuf.ofTensor (floats32 n 1), AnyBuf.ofTensor (floats32 n 2), ()) : Ins Float32 [.real, .real])
@@ -134,7 +135,19 @@ def bothSem (k : ElemKernel .real) (h : k.sig.bufs = [.real, .real]) (hp : k.sig
   let r32 := onDeviceSem32 k (hp ▸ ()) ins32 [n] s!"Float32, {n} values"
   if ← hasFp64 then
     return cases [("Float32", r32), ("Float64", onDeviceSem64 k (hp ▸ ()) ins64 [n] s!"Float64, {n} values")]
-  else return r32
+  else return noteFp64 r32
+
+/-- The kernels that call an elementary function. -/
+def fnKernels : List (String × (k : ElemKernel .real) ×' (_ : k.sig.bufs = [.real, .real]) ×' (k.sig.params = [])) :=
+  [("exp", ⟨Printed.expK, rfl, rfl⟩), ("log", ⟨Printed.logK, rfl, rfl⟩), ("sin", ⟨Printed.sinK, rfl, rfl⟩),
+   ("cos", ⟨Printed.cosK, rfl, rfl⟩), ("sin-cos", ⟨Printed.sinCosK, rfl, rfl⟩)]
+
+def hidden : List Test := [
+  mk here% "inner/fn-kernels" .plumbing Gaps.deviceFn "The kernels with elementary functions against their semantics at \
+    the device scalars, in this process." fun _ => do
+    let mut os := []
+    for (name, ⟨k, h, hp⟩) in fnKernels do os := os ++ [(name, ← bothSem k h hp)]
+    return cases os]
 
 def tests : List Test := [
   mk here% "copy" .plumbing Gaps.deviceText "Copies an array on the device and checks that every entry arrives \
@@ -167,14 +180,17 @@ def tests : List Test := [
     it; NumLean's text sets FP_CONTRACT OFF." fun _ => both Printed.mulAddK rfl rfl,
   mk here% "div" .claimed Gaps.deviceText "x / y in a kernel on the device: correctly rounded only on a device that \
     says so." fun _ => both Printed.divK rfl rfl,
-  mk here% "sqrt" .claimed Gaps.deviceText "sqrt x in a kernel on the device." fun _ => both Printed.sqrtK rfl rfl,
-  mk here% "exp" .plumbing Gaps.deviceFn "exp x in a kernel on the device against the semantics on the device \
-    scalars, whose exp is the device's (devFn .exp, evaluated by a scalar kernel): one function, two contexts." fun _ => bothSem Printed.expK rfl rfl,
-  mk here% "log" .plumbing Gaps.deviceFn "log x in a kernel on the device against devFn .log of the device scalars." fun _ => bothSem Printed.logK rfl rfl,
-  mk here% "sin" .plumbing Gaps.deviceFn "sin x in a kernel on the device against devFn .sin of the device scalars." fun _ => bothSem Printed.sinK rfl rfl,
-  mk here% "cos" .plumbing Gaps.deviceFn "cos x in a kernel on the device against devFn .cos of the device scalars." fun _ => bothSem Printed.cosK rfl rfl,
-  mk here% "sin-cos" .plumbing Gaps.deviceFn "sin x + cos x * y in a kernel on the device: a compiler may merge the \
-    two calls into one sincos; the semantics calls devFn .sin and devFn .cos." fun _ => bothSem Printed.sinCosK rfl rfl] ++
+  mk here% "sqrt" .claimed Gaps.deviceText "sqrt x in a kernel on the device." fun _ => both Printed.sqrtK rfl rfl] ++
+  -- the elementary functions: the device's built-in against the host's function, which the semantics calls
+  (fnKernels.map fun (name, ⟨k, h, hp⟩) =>
+    mk here% name .plumbing Gaps.deviceFn s!"{name} in a kernel on the device against its semantics at the device \
+      scalars, whose functions are logically the host's (CLFloat32.toHost_exp, …) and run on the host: the device's \
+      built-in may give another last bit (documented by NumLeanOpenCL since rc2: scalarFnOnDevice)."
+      fun _ => bothSem k h hp) ++
+  [mk here% "fn-device-mode" .plumbing Gaps.deviceFn "The same kernels in a process with \
+    NUMLEAN_OPENCL_SCALAR_FN=device, where the semantics calls the device's scalar kernels: one function in two \
+    contexts (sin + cos may be merged into one sincos), so the bits must agree." fun _ =>
+    Tuning.inChild "device/inner/fn-kernels" #[("NUMLEAN_OPENCL_SCALAR_FN", some "device")]] ++
 ((List.range 4).map fun c =>
     mk here% s!"random-kernels/{1 + 50 * c}" .plumbing Gaps.deviceText
       s!"Fifty random float-free kernels from seed {1 + 50 * c} (integer arithmetic, branches, loops, loads through a \

@@ -202,7 +202,7 @@ elab "inventory% " roots:ident+ : term => do
   let env ← getEnv
   let roots := roots.toList.map (·.getId)
   let mut out : Array Trusted := #[]
-  for (n, info) in env.constants.map₁.toList do
+  for (n, info) in env.constants.toList do
     if n.isInternal then continue
     -- what Lean generates for every inductive type
     if n.components.getLast? == some `ctorIdx || n.components.getLast? == some `toCtorIdx then continue

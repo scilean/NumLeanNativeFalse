@@ -1,5 +1,5 @@
 import NumLean
-import NumLean.Kernel.Host.Attr
+import NumLean.Kernel.Host.Extern.Attr
 
 /-!
 # Kernels compiled to C for the tests
