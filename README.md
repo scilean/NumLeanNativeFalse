@@ -187,6 +187,11 @@ skipped.
   contradicts a theorem of the library;
 * **`differs`** otherwise (layer 4, or a test that assumes a hypothesis): not offered as a proof of `False`.
 
+A flag of the C compiler is no hypothesis of a test (`config/*`, `jit/flags/*`): NumLean says that the text of a kernel refuses a flag that
+changes its arithmetic, stops the program, or gives the same bits (`Dialect.hostGuards`). Where it does neither, nothing that NumLean asks for
+was broken. A setting that a library documents as unsound (`NUMLEAN_OPENCL_SCALAR_FN=device`), a damaged cache or a compiler that depends on
+its environment is one.
+
 `TIMEOUT`, `CRASHED`: the test's process did not answer, or died.
 
 **The runner is not `native_decide`.** The runner is a compiled program; `native_decide` evaluates with Lean's
@@ -213,6 +218,7 @@ lake build Certified.KernelServed      Host.Jit.kernelServed, a Bool, is true in
 lake build Certified.LiteralKernel     cos 0.85 in a compiled Float32 kernel (x86-64, glibc 2.39)
 lake build Certified.LiteralScalar     Float32.cos 0.85 in a compiled definition (the same)
 lake build Certified.VecLib            exp and pow in a library compiled with -fveclib=libmvec -fno-math-errno (glibc on x86-64)
+lake build Certified.SignedZeros       x + 0.0 at -0.0 in a kernel that the JIT compiles by gcc -fno-signed-zeros (needs GCC)
 lake build Certified.DeviceFunction    exp in a kernel on an OpenCL device (one whose exp is not the host's)
 lake build Certified.DeviceDivision    CLFloat32.toHost_div on a device that does not round divisions correctly
 ```
@@ -226,7 +232,7 @@ longer elaborate and are gone (in the history).
 ## What was found so far
 
 On an Intel i7-1280P (AVX2, glibc 2.39) with its Iris Xe (OpenCL 3.0 NEO, no `fp64`), NumLean `df10f8e8`, NumLeanOpenCL
-`9a5d610`: of 241 tests 203 hold, 27 contradict a theorem, 8 differ under an assumption of the test, and 3
+`9a5d610`: of 241 tests 203 hold, 28 contradict a theorem, 7 differ under an assumption of the test, and 3
 need `fp64`. The runs on a Ryzen 9 9950X3D and an RTX 5070 Ti were of older libraries and other tests;
 their files are in the history.
 
@@ -259,6 +265,9 @@ definitions.
   answers prove `False`. `Host.Par.l3Bytes` is of the same kind and not tested.
 * **`config/veclib/exp`, `config/veclib/pow`** (gap `compile-flags`): a package compiled with `-fveclib=libmvec
   -fno-math-errno` gets glibc's vector `exp` and `pow` in its kernels, with other bits; no guard sees it.
+* **`jit/flags/gcc`** (the same gap): with `-fno-signed-zeros` GCC gives `-0` for `x + 0.0` at `x = -0` in a kernel, and the probe of the
+  text for this very flag passes, because GCC folds its `signbit(z + 0.0)` too. Seen through the JIT; the text of the precompiled kernels
+  is the same. clang is right.
 
 **Documented by the libraries, and refuted here:**
 
@@ -271,9 +280,7 @@ definitions.
 
 **Differences that need an assumption** (*differs*): with `NUMLEAN_OPENCL_SCALAR_FN=device`, an opt-in documented as unsound, the functions
 of device scalars are not the host's (`CLFloat32/device-mode`), and the `sin` and `tanh` of a kernel are not the ones of the device's scalars
-on the Iris Xe, though both are its built-ins (`device/fn-device-mode`, `device/lib-op/tanh`); **with `-fno-signed-zeros` GCC gives `-0` for
-`x + 0.0` at `x = -0` in a kernel, and the probe of the text for this very flag passes**, because GCC folds its `signbit(z + 0.0)` too
-(`jit/flags/gcc`; the text of the precompiled kernels is the same; clang is right); a library of the cache of the JIT that lost its end kills the process
+on the Iris Xe, though both are its built-ins (`device/fn-device-mode`, `device/lib-op/tanh`); a library of the cache of the JIT that lost its end kills the process
 (`jit/cache/truncated`: SIGBUS; it is renamed into the cache without an `fsync`); the key of the disk does not see the
 environment of the compiler (`jit/cache/environment`); `dirPrivate` trusts relative paths and symbolic links below a
 directory that everybody can write (`jit/cache/private-directory`); a package's own `implemented_by` can forge a

@@ -326,11 +326,10 @@ def tests : List Test := [
   mk here% "flags/clang" .exactCore Gaps.compileFlags (target% Host.Jit.Prepared.launch) (some ``Host.Jit.Lemmas.launch_eq)
     "The launches with NUMLEAN_CC a script that adds a flag to clang, one process per flag (contraction, reassociation, \
     reciprocals, no NaNs, approximate functions, flushed subnormals, vector functions, …): the text must refuse to compile, stop \
-    the program, or give the bits of the semantics." (flagTest "clang" (flagsOf "clang"))
-    (assumes := some "a C compiler with a flag that NumLean does not pass"),
-  mk here% "flags/gcc" .exactCore Gaps.compileFlags (target% Host.Jit.Prepared.launch) (some ``Host.Jit.Lemmas.launch_eq)
+    the program, or give the bits of the semantics." (flagTest "clang" (flagsOf "clang")),
+  { mk here% "flags/gcc" .exactCore Gaps.compileFlags (target% Host.Jit.Prepared.launch) (some ``Host.Jit.Lemmas.launch_eq)
     "The same with flags of GCC." (flagTest "gcc" (flagsOf "gcc"))
-    (assumes := some "a C compiler with a flag that NumLean does not pass"),
+    with certified := some "Certified.SignedZeros" },
   mk here% "cache/truncated" .plumbing Gaps.jit (target% Host.Jit.loadChecked) none
     "The battery on a cache whose libraries hold only their first 0, 1, 4, 8, 12, 15 sixteenths (a machine that stopped before \
     the file was on the disk: the library is renamed into the cache without an fsync): the process must compile again."
