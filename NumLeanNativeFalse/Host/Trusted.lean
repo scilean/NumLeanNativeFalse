@@ -317,8 +317,13 @@ def floorIn64 (lo hi : Int) (c : Host.Code (floorLoad lo hi).toKernel Float)
   let ins : Ins Float (floorLoad lo hi).toKernel.sig.bufs := (AnyBuf.ofTensor xs, ())
   if h : PreIn lo hi (0 : Float) ∧ ∀ i : Fin n, PreIn lo hi xs[i] then
     let init : Tensor Float (Fin n) := vec n fun _ => 0
-    compare64 (arr ((floorLoad lo hi).toKernel.evalTensorAt () ins [n] 0 init))
-      (arr (c.runAtPre () ins [n] 0 init (hpre () (Ins.views _ ins) [n] (AnyBuf.Lemmas.forall_read_ofTensor xs h.1 h.2)))) s!"{n} values"
+    have hp := hpre () (Ins.views _ ins) [n] (AnyBuf.Lemmas.forall_read_ofTensor xs h.1 h.2)
+    let cmp (what : String) (t : Tensor Float (Fin n)) : Outcome :=
+      compare64 (arr ((floorLoad lo hi).toKernel.evalTensorAt () ins [n] 0 init)) (arr t) s!"{n} values, {what}"
+    let (jit, said) := jitCase (jitRun (floorLoad lo hi).toKernel () ins [n] 0 init true fun _ => hp) true cmp
+    match Outcome.all ([("the compiled kernel", cmp "the compiled kernel" (c.runAtPre () ins [n] 0 init hp))] ++ jit) with
+    | .holds _ => .holds s!"{n} values{said}"
+    | o => o
   else .error "the precondition fails"
 
 def floorIn32 (lo hi : Int) (c : Host.Code (floorLoad lo hi).toKernel Float32)
@@ -331,8 +336,13 @@ def floorIn32 (lo hi : Int) (c : Host.Code (floorLoad lo hi).toKernel Float32)
   let ins : Ins Float32 (floorLoad lo hi).toKernel.sig.bufs := (AnyBuf.ofTensor xs, ())
   if h : PreIn lo hi (0 : Float32) ∧ ∀ i : Fin n, PreIn lo hi xs[i] then
     let init : Tensor Float32 (Fin n) := vec n fun _ => 0
-    compare32 (arr ((floorLoad lo hi).toKernel.evalTensorAt () ins [n] 0 init))
-      (arr (c.runAtPre () ins [n] 0 init (hpre () (Ins.views _ ins) [n] (AnyBuf.Lemmas.forall_read_ofTensor xs h.1 h.2)))) s!"{n} values"
+    have hp := hpre () (Ins.views _ ins) [n] (AnyBuf.Lemmas.forall_read_ofTensor xs h.1 h.2)
+    let cmp (what : String) (t : Tensor Float32 (Fin n)) : Outcome :=
+      compare32 (arr ((floorLoad lo hi).toKernel.evalTensorAt () ins [n] 0 init)) (arr t) s!"{n} values, {what}"
+    let (jit, said) := jitCase (jitRun (floorLoad lo hi).toKernel () ins [n] 0 init true fun _ => hp) true cmp
+    match Outcome.all ([("the compiled kernel", cmp "the compiled kernel" (c.runAtPre () ins [n] 0 init hp))] ++ jit) with
+    | .holds _ => .holds s!"{n} values{said}"
+    | o => o
   else .error "the precondition fails"
 
 def floorIns (_ : Unit) : IO Outcome := do
@@ -439,7 +449,7 @@ def tests : List Test := [
     "The real inner product of complex tensors against its four lanes, at lengths 0 to 101." realInners,
   mk here% "floor-in" .exactCore Gaps.libOpText (target% KernelLang.Host.Compiled.trustedCall) (some ``Host.Compiled.Lemmas.runAt_eq)
     "floorIn in a compiled kernel (a conversion to int, with a correction for a negative lower bound) launched with the proof of its \
-    precondition, against the floor, up to the two ends of the range." floorIns,
+    precondition, and the same by the JIT, against the floor, up to the two ends of the range." floorIns,
   mk here% "is-inf" .exactCore Gaps.libOpText (target% KernelLang.Host.Compiled.trustedCall) (some ``Host.Compiled.Lemmas.runAt_eq)
     "isinf and isnan of x, x - y and x / y in a compiled kernel against the semantics, on floats of every kind." fun _ => return cases [
       ("Float32", binary p32 kindK kindK.host32 rfl rfl (floats32 4096 1) (floats32 4096 2)),

@@ -1,3 +1,4 @@
+import NumLeanNativeFalse.Util
 import NumLeanNativeFalse.Basic
 import NumLeanOpenCL
 
@@ -93,6 +94,8 @@ def environment : IO Json := do
       ("leanc", ← firstLine "leanc" #["--version"]),
       ("LEAN_CC", ← env "LEAN_CC"),
       ("flags", compileFlags),
+      -- whether the JIT compiles in this process, and for which CPU
+      ("jit", if NumLeanNativeFalse.jitWorks () then s!"compiles, target \"{NumLean.KernelLang.Host.Jit.theTarget ()}\"" else "does not compile"),
       -- the JIT: its compiler when it is not the one NumLean finds, its target, the threads of a launch
       ("NUMLEAN_JIT", ← env "NUMLEAN_JIT"),
       ("NUMLEAN_CC", ← env "NUMLEAN_CC"),

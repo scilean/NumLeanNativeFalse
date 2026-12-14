@@ -1,12 +1,14 @@
 import NumLeanNativeFalse.Host.Powers
+import NumLeanNativeFalse.Host.Tuning
 import NumLeanNativeFalse.Host.LibOps
+import MisconfiguredTemplate
 
 /-!
 # The kernels compiled when the program runs
 
 The JIT (`Host.Jit`) prints a kernel, compiles it with a C compiler that it finds, keeps the library in a directory of the
 user and runs it: logically every launch is the semantics. Every launch of the other host tests already runs the JIT's
-code (`jitRun?`). Here is what is around it:
+code (`jitRun`). Here is what is around it:
 
 * `jit/settings`: the same launches (`battery`) in processes with an empty cache, a full one, one whose libraries were
   destroyed or exchanged, with the portable target, without a compiler, with 1 and 7 threads;
@@ -25,6 +27,21 @@ open NumLean NumLean.KernelLang NumLean.Tensor NumLeanNativeFalse.Printed NumLea
 
 /-! ### A list of launches -/
 
+namespace Flags
+
+-- `(x + y) - y`, `x != x`, `x + 0.0`, a sum along a loop, `max`, `inf - inf`: the expressions that flags change
+misconfigured_kernels
+
+/-- Divisions by literals: with "reciprocal math" a product with the rounded inverse. -/
+@[kernel_extern] def divLit : ElemKernel .real := kernel% [x, y] => return x[gid] / 3.0 + y[gid] / 10.0
+
+end Flags
+
+/-- The sum along a loop of `n` products at 4 work items. -/
+def sumCase {R Rs : Type} {Rt : {r : Rank} → Shape r → Type} [ROps R] [SmallTensorOps R Rt] [HasDefaultFlatRepr R Rs] [ArrayType Rs R]
+    [TensorKernelOps Rs R] {n : Nat} (X : Prec R) (c : Host.Code Flags.sumLoop.toKernel R) (x y : Tensor R (Fin n)) : Outcome :=
+  launch X c ((Int.ofNat n, ()) : Env R [.int]) ((AnyBuf.ofTensor x, AnyBuf.ofTensor y, ()) : Ins R [.real, .real]) [4] (vec 4 fun _ => X.ofFloat 0)
+
 /-- Launches whose bits a wrong flag, a wrong library or a wrong function changes, by the JIT against the semantics. -/
 def batteryCases (_ : Unit) : List (String × Outcome) := Id.run do
   let n := 1024
@@ -39,7 +56,16 @@ def batteryCases (_ : Unit) : List (String × Outcome) := Id.run do
     ("a / b, Float32", binary p32 divK divK.host32 rfl rfl x y), ("a / b, Float64", binary p64 divK divK.host64 rfl rfl u v),
     ("sqrt, Float32", binary p32 sqrtK sqrtK.host32 rfl rfl x y), ("sqrt, Float64", binary p64 sqrtK sqrtK.host64 rfl rfl u v),
     ("sin + cos, Float32", binary p32 sinCosK sinCosK.host32 rfl rfl x y), ("sin + cos, Float64", binary p64 sinCosK sinCosK.host64 rfl rfl u v),
-    ("exp, Float32", binary p32 expK expK.host32 rfl rfl x y), ("exp, Float64", binary p64 expK expK.host64 rfl rfl u v)]
+    ("exp, Float32", binary p32 expK expK.host32 rfl rfl x y), ("exp, Float64", binary p64 expK expK.host64 rfl rfl u v),
+    ("(a + b) - b, Float32", binary p32 Flags.addSub Flags.addSub.host32 rfl rfl x y), ("(a + b) - b, Float64", binary p64 Flags.addSub Flags.addSub.host64 rfl rfl u v),
+    ("a != a, Float32", binary p32 Flags.isNaN Flags.isNaN.host32 rfl rfl x y), ("a != a, Float64", binary p64 Flags.isNaN Flags.isNaN.host64 rfl rfl u v),
+    ("a + 0, Float32", binary p32 Flags.addZero Flags.addZero.host32 rfl rfl x y), ("a + 0, Float64", binary p64 Flags.addZero Flags.addZero.host64 rfl rfl u v),
+    ("max, Float32", binary p32 Flags.maxK Flags.maxK.host32 rfl rfl x y), ("max, Float64", binary p64 Flags.maxK Flags.maxK.host64 rfl rfl u v),
+    ("inf - inf, Float32", binary p32 Flags.infSub Flags.infSub.host32 rfl rfl x y), ("inf - inf, Float64", binary p64 Flags.infSub Flags.infSub.host64 rfl rfl u v),
+    ("a / 3 + b / 10, Float32", binary p32 Flags.divLit Flags.divLit.host32 rfl rfl x y), ("a / 3 + b / 10, Float64", binary p64 Flags.divLit Flags.divLit.host64 rfl rfl u v),
+    -- ordinary numbers: a sum of floats of every kind is a NaN
+    ("a sum, Float32", sumCase p32 Flags.sumLoop.host32 (Tuning.vecOf (fun i => (Tuning.num i).toFloat32) n) (Tuning.vecOf (fun i => (Tuning.num (i + 7)).toFloat32) n)),
+    ("a sum, Float64", sumCase p64 Flags.sumLoop.host64 (Tuning.vecOf Tuning.num n) (Tuning.vecOf (fun i => Tuning.num (i + 7)) n))]
   for r in [2, 3, 7] do
     if let (some c32, some c64) := (powF.host32 r, powF.host64 r) then
       os := os ++ [(s!"x ^ {r}, Float32", binary p32 (powF r) c32 rfl rfl (bases32 n) y),
@@ -96,20 +122,20 @@ def settings (_ : Unit) : IO Outcome := do
   let cache ← freshDir
   try
     let env (more : Array (String × Option String)) := #[("XDG_CACHE_HOME", some cache.toString)] ++ more
-    let cold := expect "compiled 20, loaded 0, refused 0" (← run (env #[]))
-    let warm := expect "compiled 0, loaded 20, refused 0" (← run (env #[]))
+    let cold := expect "compiled 34, loaded 0, refused 0" (← run (env #[]))
+    let warm := expect "compiled 0, loaded 34, refused 0" (← run (env #[]))
     -- every library takes the place of the next one: each holds a text, of another kernel
     let libs ← libraries cache
     let bytes ← libs.mapM IO.FS.readBinFile
     for i in List.range libs.size do IO.FS.writeBinFile libs[i]! bytes[(i + 1) % libs.size]!
-    let swapped := expect "compiled 20, loaded 0, refused 20" (← run (env #[]))
+    let swapped := expect "compiled 34, loaded 0, refused 34" (← run (env #[]))
     for l in ← libraries cache do IO.FS.writeFile l "not a library"
-    let broken := expect "compiled 20, loaded 0, refused 20" (← run (env #[]))
-    let portable := expect "compiled 20, loaded 0" (← run (env #[("NUMLEAN_JIT_TARGET", some "default")]))
+    let broken := expect "compiled 34, loaded 0, refused 34" (← run (env #[]))
+    let portable := expect "compiled 34, loaded 0" (← run (env #[("NUMLEAN_JIT_TARGET", some "default")]))
     let none_ := expect " 0 by the JIT; compiled 0" (← run (env #[("NUMLEAN_CC", some "/nonexistent/cc")]))
     let off := expect " 0 by the JIT; compiled 0" (← run (env #[("NUMLEAN_JIT", some "off")]))
-    let one := expect "loaded 20" (← run (env #[("NUMLEAN_THREADS", some "1")]))
-    let seven := expect "loaded 20" (← run (env #[("NUMLEAN_THREADS", some "7")]))
+    let one := expect "loaded 34" (← run (env #[("NUMLEAN_THREADS", some "1")]))
+    let seven := expect "loaded 34" (← run (env #[("NUMLEAN_THREADS", some "7")]))
     return cases [("an empty cache", cold), ("a full cache", warm), ("each library replaced by another", swapped),
       ("each library replaced by a text file", broken), ("NUMLEAN_JIT_TARGET=default", portable),
       ("no compiler", none_), ("NUMLEAN_JIT=off", off), ("1 thread", one), ("7 threads", seven)]
@@ -294,7 +320,7 @@ def hidden : List Test := [
 
 def tests : List Test := [
   mk here% "settings" .exactCore Gaps.jit (target% Host.Jit.Prepared.launch) (some ``Host.Jit.Lemmas.launch_eq)
-    "Twenty launches by the JIT against the semantics in processes with an empty cache, a full one, one whose libraries were \
+    "Thirty-four launches by the JIT against the semantics in processes with an empty cache, a full one, one whose libraries were \
     exchanged among the kernels, overwritten with text; with the portable target, no compiler, NUMLEAN_JIT=off, \
     1 and 7 threads; and how many kernels each process compiled, loaded and refused." settings,
   mk here% "flags/clang" .exactCore Gaps.compileFlags (target% Host.Jit.Prepared.launch) (some ``Host.Jit.Lemmas.launch_eq)

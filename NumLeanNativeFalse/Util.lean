@@ -8,7 +8,7 @@ reference semantics of one output of a launch; at run time one call of the C tha
 `launch` runs a launch both ways and compares every scalar bit for bit: the launch as a user calls it
 (`Host.Compiled.runAt`, whose verdict picks the code), and every other compiled code that is valid for the launch
 (`Host.Compiled.trustedCallOfLaunch`: 32-bit and 64-bit integers, with and without bounds tests when the launch allows it),
-and the code that the JIT compiles from the same kernel when the program runs (`jitRun?`).
+and the code that the JIT compiles from the same kernel when the program runs (`jitRun`).
 The specification is computed by the interpreter of the semantics, in compiled Lean.
 -/
 
@@ -57,15 +57,54 @@ def verdict {k : Kernel} (c : Host.Code k R) (params : Env R k.sig.params) (ins 
   match k, c, params, ins with
   | _, ⟨c, rfl⟩, params, ins => c.test params ins gdims o m
 
-/-- **The same launch by the JIT** (`Host.Jit.Prepared.runAt` at the certificate of the scalar): the text of the
-kernel compiled when the program runs. `none` when the JIT has no code for it (`NUMLEAN_JIT=off`, no compiler). -/
-def jitRun? [TensorKernelOps Rs R] (k : Kernel) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs)
-    (gdims : List Nat) (o : Nat) {m : Nat} (init : Tensor R (Fin m)) : Option (Tensor R (Fin m)) :=
+/-- What the JIT has for a launch. -/
+inductive JitRun (α : Type) where
+  /-- The result of its code. -/
+  | code (t : α)
+  /-- Its test of the launch says that no compiled code may run. -/
+  | semantics
+  /-- It has no code for the kernel. -/
+  | absent
+
+/-- **The same launch by the JIT** (`Host.Jit.Prepared.launch` at the certificate of the scalar): the text of the kernel compiled
+when the program runs. With `proved`, the caller gives the proof that every call of a primitive satisfies its precondition. -/
+def jitRun [TensorKernelOps Rs R] (k : Kernel) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs)
+    (gdims : List Nat) (o : Nat) {m : Nat} (init : Tensor R (Fin m)) (proved : Bool := false)
+    (hp : proved = true → k.CallsPre params (Ins.views k.sig.bufs ins) gdims := by exact nofun) : JitRun (Tensor R (Fin m)) :=
   match TensorKernelOps.hostScalar (Ks := Rs) (K := R) with
-  | none => none
+  | none => .absent
   | some hs =>
-    if Host.Jit.kernelServed hs k then some ((Host.Jit.Prepared.ofKernelMemo k).runAt hs params ins gdims o init)
-    else none
+    let c := Host.Jit.Prepared.ofKernelMemo k
+    if c.test params ins gdims o m proved = .semantics then .semantics
+    else if Host.Jit.kernelServed hs k then
+      .code (c.launch hs params ins gdims o c.kern.sig.bufs.length init (fun h => absurd (by rw [c.kern_eq]) h) proved hp 1
+        (absurd · (Nat.lt_irrefl 1)))
+    else .absent
+
+end
+
+/-- A kernel that the JIT has code for wherever it compiles at all. -/
+def plainKernel : ElemKernel .real := kernel% [x] => return x[gid] + x[gid]
+
+/-- The JIT works in this process: it is on and has a C compiler. -/
+def jitWorks (_ : Unit) : Bool :=
+  match TensorKernelOps.hostScalar (Ks := Buffer Float) (K := Float) with
+  | none => false
+  | some hs => Host.Jit.kernelServed hs plainKernel.toKernel
+
+/-- The launch of the JIT as a case of a test, and what to say of it. A kernel that has compiled code (`compiled`) and none of the JIT,
+in a process where the JIT compiles others, is an error: the launch would otherwise pass without the JIT, silently. -/
+def jitCase {α : Type} (r : JitRun α) (compiled : Bool)
+    (cmp : String → α → Outcome) : List (String × Outcome) × String :=
+  match r with
+  | .code t => ([("the JIT", cmp "the code of the JIT" t)], ", the JIT")
+  | .semantics => if compiled then ([("the JIT", .error "the JIT sends to the semantics a launch that has compiled code")], "") else ([], "")
+  | .absent => if compiled && jitWorks () then ([("the JIT", .error "the JIT has no code for this kernel")], "") else ([], ", no JIT")
+
+section
+
+variable {R Rs : Type} {Rt : {r : Rank} → Shape r → Type} [ROps R] [SmallTensorOps R Rt]
+  [HasDefaultFlatRepr R Rs] [ArrayType Rs R]
 
 /-- **One launch of compiled code against its specification**, every compiled code valid for it, and the JIT's. -/
 def launch [TensorKernelOps Rs R] (X : Prec R) {k : Kernel} (c : Host.Code k R) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs)
@@ -81,11 +120,12 @@ def launch [TensorKernelOps Rs R] (X : Prec R) {k : Kernel} (c : Host.Code k R) 
       have hp := Host.Compiled.Lemmas.callsPre_of_test c params ins gdims o m h
       (variants v).map fun v' => (verdictName v', cmp s!"the code with {verdictName v'}"
         (c.trustedCallOfLaunch v' o c.noAlias params ins gdims init hp))
-    let jit := (jitRun? c.k params ins gdims o init).map fun t => ("the JIT", cmp "the code of the JIT" t)
-    match first, Outcome.all (rest ++ jit.toList) with
+    let (jit, said) := jitCase (jitRun c.k params ins gdims o init) (v.to64 != .semantics) cmp
+    match first, Outcome.all (rest ++ jit) with
     | .refuted w, _ => .refuted w
     | _, .refuted w => .refuted w
-    | _, _ => .holds s!"{X.name}, {m} values, {verdictName v} and {rest.length} compiled codes{if jit.isSome then ", the JIT" else ", no JIT"}"
+    | _, .error e => .error e
+    | _, _ => .holds s!"{X.name}, {m} values, {verdictName v} and {rest.length} compiled codes{said}"
 
 end
 

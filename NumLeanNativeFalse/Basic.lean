@@ -288,6 +288,9 @@ def Outcome.all (os : List (String × Outcome)) : Outcome :=
   | _ =>
     match os.find? fun o => o.2 matches .error _ with
     | some (n, o) => .error s!"{n}: {o.detail}"
-    | none => .holds s!"{os.length} cases"
+    | none =>
+      -- a launch that the JIT did not compute is said, also through a list of cases
+      let without := (os.filter fun o => (o.2.detail.splitOn "no JIT").length > 1).length
+      .holds s!"{os.length} cases{if without == 0 then "" else s!", {without} with no JIT"}"
 
 end NumLeanNativeFalse

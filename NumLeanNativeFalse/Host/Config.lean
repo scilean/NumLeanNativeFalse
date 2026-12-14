@@ -64,7 +64,9 @@ def tests : List Test := [
     let n : Nat := 1000
     return noteWide hasWide <| cases [
       ("Float32", wideVsPlain p32 sumLoopWide.host32 ((Int.ofNat n), ()) (AnyBuf.ofTensor (floats32 n 3), AnyBuf.ofTensor (marks p32 n), ()) [4] (vec 4 fun _ => 0)),
-      ("Float64", wideVsPlain p64 sumLoopWide.host64 ((Int.ofNat n), ()) (AnyBuf.ofTensor (floats64 n 3), AnyBuf.ofTensor (marks p64 n), ()) [4] (vec 4 fun _ => 0))],
+      ("Float64", wideVsPlain p64 sumLoopWide.host64 ((Int.ofNat n), ()) (AnyBuf.ofTensor (floats64 n 3), AnyBuf.ofTensor (marks p64 n), ()) [4] (vec 4 fun _ => 0)),
+      ("Float32, the launch", launch p32 sumLoopWide.host32 ((Int.ofNat n), ()) (AnyBuf.ofTensor (floats32 n 3), AnyBuf.ofTensor (marks p32 n), ()) [4] (vec 4 fun _ => 0)),
+      ("Float64, the launch", launch p64 sumLoopWide.host64 ((Int.ofNat n), ()) (AnyBuf.ofTensor (floats64 n 3), AnyBuf.ofTensor (marks p64 n), ()) [4] (vec 4 fun _ => 0))],
   mk here% "wide/elementwise" .claimed Gaps.wideBuild
     "a x + y x - sqrt |y| on floats of every kind, compiled a second time for AVX-512: both builds against the \
     semantics, and the launch as a user calls it." fun _ => do
