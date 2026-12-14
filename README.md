@@ -215,8 +215,9 @@ longer elaborate and are gone (in the history).
 ## What was found so far
 
 On an Intel i7-1280P (AVX2, glibc 2.39) with its Iris Xe (OpenCL 3.0 NEO, no `fp64`), NumLean `df10f8e8`, NumLeanOpenCL
-`9a5d610`: 239 tests: 203 hold, 28 contradict a theorem, 5 differ under an assumption, 3 need `fp64`. The runs on a Ryzen 9 9950X3D and an RTX 5070 Ti were of older libraries and other
-tests; their files are in the history.
+`9a5d610`: of 239 tests 203 hold, 28 contradict a theorem, 5 differ under an assumption of the
+test, and 3 need `fp64`. The runs on a Ryzen 9 9950X3D and an RTX 5070 Ti were of older libraries and other tests;
+their files are in the history.
 
 **The findings of the last run are closed.** The four bypasses of the walk of `@[kernel_extern]` (by name, by namespace,
 past its fuel, an `initialize`) are refused when the package is built. The tuning table is no constant that a program reads.
