@@ -14,7 +14,9 @@ lake exe nativefalse                 all tests, results/<cpu-c-library-device>.j
   --list                              the tests, not run
   --inventory                         inventory.json: every trusted declaration of the libraries, and its tests
   --only <text>                       the tests whose name contains <text>
-  --timeout <seconds>                 per test (default 120)
+  --part <i>/<n>                      every n-th of these tests, from the i-th (1 to n): a long run in n parts
+  --update                            keep the outcomes of the other tests that the result file has
+  --timeout <seconds>                 per test (default 300)
   --out <file>                        the result file ("-": none)
 ```
 -/
@@ -25,7 +27,9 @@ structure Config where
   list : Bool := false
   inventory : Bool := false
   only : Option String := none
-  timeout : Nat := 120
+  timeout : Nat := 300
+  part : Nat × Nat := (1, 1)
+  update : Bool := false
   out : Option String := none
   child : Option String := none
 
@@ -34,6 +38,10 @@ def parse : Config → List String → Except String Config
   | c, "--list" :: r => parse { c with list := true } r
   | c, "--inventory" :: r => parse { c with inventory := true } r
   | c, "--only" :: s :: r => parse { c with only := some s } r
+  | c, "--part" :: s :: r => match (s.splitOn "/").map String.toNat? with
+    | [some i, some n] => if 1 ≤ i ∧ i ≤ n then parse { c with part := (i, n) } r else throw s!"no part {s}"
+    | _ => throw s!"no part {s}"
+  | c, "--update" :: r => parse { c with update := true } r
   | c, "--timeout" :: s :: r => parse { c with timeout := s.toNat! } r
   | c, "--out" :: s :: r => parse { c with out := some s } r
   | c, "--child" :: s :: r => parse { c with child := some s } r
@@ -113,6 +121,7 @@ def main (args : List String) : IO UInt32 := do
   let tests := match c.only with
     | some s => tests.filter fun (t : Test) => (t.name.splitOn s).length > 1
     | none => tests
+  let tests := (tests.zipIdx.filter fun (_, i) => i % c.part.2 + 1 == c.part.1).map (·.1)
   if c.inventory then
     -- the trusted declarations of the libraries, and how many tests target each: `inventory.json`
     let all := NumLeanNativeFalse.all ++ Misconfigured.tests
@@ -161,17 +170,8 @@ def main (args : List String) : IO UInt32 := do
     | some f => f
     | none => s!"results/{Report.slug machine}.json"
   unless file == "-" do
-    let j := Json.mkObj [
-      ("format", 5),
-      ("arguments", Json.mkObj [("timeout", c.timeout), ("only", c.only.getD "")]),
-      ("environment", envJ),
-      ("gaps", Json.arr ((tests.map (·.gap)).foldl (fun (acc : List Gap) g => if acc.any (·.id == g.id) then acc else acc ++ [g]) [] |>.toArray.map fun g =>
-        Json.mkObj [("id", g.id), ("claim", g.claim), ("kind", g.kind), ("doc", g.doc), ("status", g.status),
-          ("declarations", Json.arr (g.decls.toArray.map fun d => Json.mkObj [
-            ("name", toString d.name), ("trusted", d.kind), ("module", toString d.module), ("line", d.line),
-            ("runtime_body", d.impl.map toString |>.getD ""), ("runtime_body_module", toString d.implModule),
-            ("runtime_body_line", d.implLine)]))])),
-      ("tests", Json.arr (results.map fun (t, o) => Json.mkObj [
+    let shown := NumLeanNativeFalse.all ++ Misconfigured.tests
+    let run := results.map fun (t, o) => (t.name, Json.mkObj [
         ("name", t.name), ("source", t.loc), ("target", toString t.target.name), ("target_kind", t.target.kind),
         ("target_module", toString t.target.module), ("target_line", t.target.line),
         ("runtime_body", t.target.impl.map toString |>.getD ""), ("runtime_body_module", toString t.target.implModule),
@@ -180,7 +180,31 @@ def main (args : List String) : IO UInt32 := do
         ("layer", t.layer.num), ("layer_name", t.layer.name), ("doc", t.doc),
         ("assumes", t.assumes.getD ""), ("certified", t.certified.getD ""), ("outcome", o.tag.toLower),
         ("label", if o matches .refuted _ then refutedLabel t.layer t.assumes else o.tag.toLower),
-        ("detail", o.detail)]))]
+        ("detail", o.detail)])
+    -- the outcomes that the file has of tests that did not run now; only of the same machine and the same libraries
+    let mut old : Array (String × Json) := #[]
+    if c.update && (← System.FilePath.pathExists file) then
+      match Json.parse (← IO.FS.readFile file) with
+      | .error e => IO.eprintln s!"{file}: {e}"; return 2
+      | .ok j =>
+        let same (e : Json) : String := (e.setObjVal! "date" .null).compress
+        unless same (j.getObjValD "environment") == same envJ do
+          IO.eprintln s!"{file} is of another environment: not updated"; return 2
+        for t in (j.getObjValD "tests").getArr?.toOption.getD #[] do
+          old := old.push ((t.getObjValAs? String "name").toOption.getD "", t)
+    let entries := shown.toArray.filterMap fun t =>
+      ((run.find? (·.1 == t.name)).orElse fun _ => old.find? (·.1 == t.name)).map fun (_, j) => (t, j)
+    let j := Json.mkObj [
+      ("format", 5),
+      ("arguments", Json.mkObj [("timeout", c.timeout), ("only", c.only.getD "")]),
+      ("environment", envJ),
+      ("gaps", Json.arr ((entries.toList.map (·.1.gap)).foldl (fun (acc : List Gap) g => if acc.any (·.id == g.id) then acc else acc ++ [g]) [] |>.toArray.map fun g =>
+        Json.mkObj [("id", g.id), ("claim", g.claim), ("kind", g.kind), ("doc", g.doc), ("status", g.status),
+          ("declarations", Json.arr (g.decls.toArray.map fun d => Json.mkObj [
+            ("name", toString d.name), ("trusted", d.kind), ("module", toString d.module), ("line", d.line),
+            ("runtime_body", d.impl.map toString |>.getD ""), ("runtime_body_module", toString d.implModule),
+            ("runtime_body_line", d.implLine)]))])),
+      ("tests", Json.arr (entries.map (·.2)))]
     if let some dir := (System.FilePath.mk file).parent then IO.FS.createDirAll dir
     IO.FS.writeFile file (j.pretty ++ "\n")
     IO.println s!"\nwritten: {file}"

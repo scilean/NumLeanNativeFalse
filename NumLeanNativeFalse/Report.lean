@@ -77,7 +77,8 @@ def environment : IO Json := do
       -- `deviceInfo` has no driver version (`CL_DRIVER_VERSION`); for an NVIDIA device this is it
       ("nvidia_driver", ← firstLine "nvidia-smi" #["--query-gpu=driver_version", "--format=csv,noheader"]),
       ("NUMLEAN_OPENCL_DEVICE", ← env "NUMLEAN_OPENCL_DEVICE"),
-      ("NUMLEAN_OPENCL_FMA", ← env "NUMLEAN_OPENCL_FMA")]),
+      ("NUMLEAN_OPENCL_FMA", ← env "NUMLEAN_OPENCL_FMA"),
+      ("NUMLEAN_OPENCL_SCALAR_FN", ← env "NUMLEAN_OPENCL_SCALAR_FN")]),
     ("host", Json.mkObj [
       ("system", ← firstLine "uname" #["-srm"]),
       ("cpu", ← cpuModel),
@@ -92,6 +93,11 @@ def environment : IO Json := do
       ("leanc", ← firstLine "leanc" #["--version"]),
       ("LEAN_CC", ← env "LEAN_CC"),
       ("flags", compileFlags),
+      -- the JIT: its compiler when it is not the one NumLean finds, its target, the threads of a launch
+      ("NUMLEAN_JIT", ← env "NUMLEAN_JIT"),
+      ("NUMLEAN_CC", ← env "NUMLEAN_CC"),
+      ("NUMLEAN_JIT_TARGET", ← env "NUMLEAN_JIT_TARGET"),
+      ("NUMLEAN_THREADS", ← env "NUMLEAN_THREADS"),
       ("NUMLEAN_TUNING", ← env "NUMLEAN_TUNING"),
       ("NUMLEAN_TUNING_HOST", ← env "NUMLEAN_TUNING_HOST"),
       ("NumLeanNativeFalse", ← firstLine "git" #["rev-parse", "HEAD"]),
