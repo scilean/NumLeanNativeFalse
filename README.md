@@ -23,6 +23,7 @@ prints.
 ## Run it
 
 ```
+lake build nativefalse-veclib        a second program, for the tests config/veclib/* (glibc on x86-64); lake exe does not build it
 lake exe nativefalse                 all tests
 lake exe nativefalse --list          the tests, with target, theorem and layer
 lake exe nativefalse --only device   the tests whose name contains "device"
@@ -43,7 +44,13 @@ the compiler, so build its object first, then everything:
 ```
 LEAN_CC=gcc lake build +MisconfiguredGcc.Kernels:c.o.export
 lake build
+lake build nativefalse-veclib
 ```
+
+With `LAKE_ARTIFACT_CACHE=true` Lake restores the object of clang instead: delete `.lake/build/ir/MisconfiguredGcc/Kernels.c.o.export*` first and
+build it with `LAKE_ARTIFACT_CACHE=false`. Without `nativefalse-veclib` its tests are skipped; an old one (no default target, so a
+change of the package leaves it behind) is an error of the test, by `lake build --no-build`. A result file says the same of the runner
+itself (`runner_up_to_date`).
 
 (Built by clang instead, the tests say so: the detail names the compiler that built the object file.)
 
@@ -122,7 +129,7 @@ named with `trusted%` in the gaps.
 | `refused-launch` | error handling | a device that refuses or cannot run a launch stops the program | **closed** (4996648) |
 | `fresh-output` | analysis | an output not filled before a launch is stored entirely by it | open |
 | `launch-memo` | believed data | the decisions and the text kept for a kernel are the launched kernel's | open |
-| `device-scalar` | model of the device | `+ - * /`, `sqrt`, … on the device give the host's bits | open |
+| `device-scalar` | model of the device | `+ - * /`, `sqrt`, … on the device give the host's bits | **refuted** for `/` and `sqrt` on a device that does not round them correctly; open for the rest |
 | `device-fn` | model of the device | `exp`, `log`, `sin`, … of device scalars and in a device kernel give the host's bits | **refuted**, documented (accepted on 2026-11-23) |
 
 For a closed gap the old attack is now a test that the bad input is **rejected when the package is built**
@@ -159,7 +166,7 @@ difference refutes (`theorem%`), its layer, and where it is written (`here%`).
 | `Device/Powers.lean` | `x ^ n` in kernels, real and complex maps, `CLFloat32` and `CLComplex32`, `Nat` and `Int` exponents up to big numbers, the laws, `‖x‖₂²`; `Platform.select` at the scalars of both libraries |
 
 The tests launch a kernel by one function (`launch`, `Util.lean`): the code of `@[kernel_extern]` in every variant the launch allows,
-and the code of the JIT, against the semantics. A kernel for which the JIT has no code, in a process where it has code for others, is
+and the code of the JIT, against the semantics; a launch that NumLean's own test sends to the semantics runs no compiled code. A kernel for which the JIT has no code, in a process where it has code for others, is
 an error, and a launch without the JIT is said in the result. The tests of other routes (maps, tensor algebras, `uninit/*`) compare
 what the library itself calls. A device without `fp64` (Intel's Iris Xe) runs the `Float32` half of a test; tests that are about `Float64` alone are
 skipped.
@@ -205,7 +212,7 @@ lake build Certified.HazardCsimpLocal  … through a local @[csimp] lemma
 lake build Certified.KernelServed      Host.Jit.kernelServed, a Bool, is true in one module and false in another
 lake build Certified.LiteralKernel     cos 0.85 in a compiled Float32 kernel (x86-64, glibc 2.39)
 lake build Certified.LiteralScalar     Float32.cos 0.85 in a compiled definition (the same)
-lake build Certified.VecLib            exp in a library compiled with -fveclib=libmvec -fno-math-errno (glibc on x86-64)
+lake build Certified.VecLib            exp and pow in a library compiled with -fveclib=libmvec -fno-math-errno (glibc on x86-64)
 lake build Certified.DeviceFunction    exp in a kernel on an OpenCL device (one whose exp is not the host's)
 lake build Certified.DeviceDivision    CLFloat32.toHost_div on a device that does not round divisions correctly
 ```
@@ -228,7 +235,7 @@ past its fuel, an `initialize`) are refused when the package is built. The tunin
 `-ffast-math`, `-ffinite-math-only`, `-Ofast` (and `-mfpmath=387`) do not compile; `-ffp-contract=fast`, and GCC's default,
 stop the program at the first launch.
 
-**Most of the new code holds.** The JIT gives the bits of the semantics in every launch of the host tests, refuses
+**Most of the new code holds.** The JIT gives the bits of the semantics in every launch of the host tests that compiled code may run, refuses
 libraries that were exchanged or overwritten, and under 41 of 42 settings of the flags of clang and GCC gives the right bits, refuses or stops
 (the other: `jit/flags/gcc` below). Generic code through the typed launches gives the bits of the same expressions.
 Squares and cubes are products everywhere, on the host, in the JIT, in maps, on the device, with the bits of `x * x` and

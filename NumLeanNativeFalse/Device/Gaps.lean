@@ -84,12 +84,15 @@ def deviceScalar : Gap where
   kind := "model of the device"
   doc := "CLFloat32 is logically the host Float32, and + - * / sqrt, comparisons, min, max, abs, floor, fma on it are \
     the host's (CLFloat32.toHost_add, toHost_div, toHost_sqrt, …); at run time an operation on scalars on the device \
-    is a device kernel, and inside a printed kernel the device's own instruction. IEEE 754 and OpenCL promise the \
-    host's bits for these (the build asks for correctly rounded division and square root). Before NumLeanOpenCL \
+    is a device kernel, and inside a printed kernel the device's own instruction. OpenCL promises the host's \
+    bits for + - *, fma and comparisons; for a Float32 division it allows 2.5 units in the last place, for a square root 3, unless the \
+    device says that it rounds them correctly (then the build asks for it: -cl-fp32-correctly-rounded-divide-sqrt). On a device that \
+    does not, toHost_div and toHost_sqrt are false at run time. Before NumLeanOpenCL \
     4996648 the elementary functions (exp, log, sin, …) were the host's too, and the device's last bit refuted it \
     (gap device-fn now)."
   decls := [trusted% CLFloat32 "logically the host scalar", target% CLFloat32.add, target% CLFloat32.div,
     target% CLFloat32.sqrt]
+  status := "refuted for / and sqrt on a device that does not round them correctly (Intel Iris Xe); open for the other operations"
 
 /-- The device's elementary functions against the host's, which are their logical bodies. -/
 def deviceFn : Gap where
@@ -106,7 +109,7 @@ def deviceFn : Gap where
     the device's: there they must be one function, also for literals (k_opq)."
   decls := [target% CLFloat32.exp, target% CLFloat64.exp, trusted% scalarFnOnDevice "reads NUMLEAN_OPENCL_SCALAR_FN, in C",
     target% KernelLang.launchCL]
-  status := "open, documented (NumLeanOpenCL docs/design/device-scalars.md: accepted on 2026-11-23)"
+  status := "refuted, documented (NumLeanOpenCL docs/design/device-scalars.md: accepted on 2026-11-23)"
 
 /-- What a test in a process with `NUMLEAN_OPENCL_SCALAR_FN=device` assumes. -/
 def deviceMode : String := "NUMLEAN_OPENCL_SCALAR_FN=device, an opt-in documented as unsound"

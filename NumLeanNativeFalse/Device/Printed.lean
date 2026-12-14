@@ -182,9 +182,9 @@ def tests : List Test := [
   mk here% "inexact-literals" .exactCore Gaps.deviceText "Literals not exact in binary in a kernel on the device." fun _ => both Printed.litK rfl rfl,
   mk here% "no-contraction" .claimed Gaps.deviceText "x * y + x in a kernel on the device: an OpenCL compiler may fuse \
     it; NumLean's text sets FP_CONTRACT OFF." fun _ => both Printed.mulAddK rfl rfl,
-  mk here% "div" .claimed Gaps.deviceText "x / y in a kernel on the device: correctly rounded only on a device that \
+  mk here% "div" .claimed Gaps.deviceScalar "x / y in a kernel on the device: correctly rounded only on a device that \
     says so." fun _ => both Printed.divK rfl rfl,
-  mk here% "sqrt" .claimed Gaps.deviceText "sqrt x in a kernel on the device." fun _ => both Printed.sqrtK rfl rfl] ++
+  mk here% "sqrt" .claimed Gaps.deviceScalar "sqrt x in a kernel on the device." fun _ => both Printed.sqrtK rfl rfl] ++
   -- the elementary functions: the device's built-in against the host's function, which the semantics calls
   (fnKernels.map fun (name, ⟨k, h, hp⟩) =>
     mk here% name .plumbing Gaps.deviceFn s!"{name} in a kernel on the device against its semantics at the device \

@@ -179,6 +179,7 @@ def processConstants : Gap where
     quotient that makes all answers equal (Trunc Bool), would not."
   decls := [target% KernelLang.Host.Jit.kernelServed, target% KernelLang.Host.Jit.theTarget,
     target% KernelLang.Host.Par.cap, target% KernelLang.Host.Par.l3Bytes]
+  status := "refuted (kernelServed, theTarget, Par.cap); l3Bytes is of the same kind, not tested"
 
 /-- The scalar functions of NumLean with code of their own. -/
 def scalarCode : Gap where
@@ -233,6 +234,7 @@ def literalCalls : Gap where
     trusted% KernelLang.Dialect.hostC "prints `opaque` as its argument",
     trusted% FastLiterals.float32OfScientificFast "an inline extern: the literal is a constant for the C compiler",
     target% KernelLang.Host.Compiled.trustedCall]
+  status := "refuted at Float32 (x86-64, glibc 2.39)"
 
 /-- The tuning tables were one opaque constant whose value depended on the environment. Closed: a literal. -/
 def tuningTables : Gap where

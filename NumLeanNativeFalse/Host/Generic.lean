@@ -85,7 +85,8 @@ def generic (_ : Unit) : IO Outcome := do
 def hidden : List Test := [JitTests.mk here% "inner/generic" .exactCore Gaps.jit (target% Host.Jit.withBody) none "The generic functions in this process." inner]
 
 def tests : List Test := [
-  JitTests.mk here% "generic" .exactCore Gaps.jit (target% Host.Jit.withBody) none
+  -- it calls sin, cos, exp, tanh, pow, as the tests printed/sin, …
+  JitTests.mk here% "generic" .unspecified Gaps.jit (target% Host.Jit.withBody) none
     "Functions generic over RealModelOps (ofFnK with powers, elementary functions, a captured scalar and two axes, map, zipWith) used at \
     Float32 and Float64 on 0, 1, 7 and 20000 entries of every kind: the typed launches of the JIT, against the same expressions on \
     the scalars, with the JIT (twelve kernels, counted) and with NUMLEAN_JIT=off." generic]
