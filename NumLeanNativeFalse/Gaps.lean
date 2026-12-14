@@ -148,6 +148,24 @@ def wideBuild : Gap where
     trusted% KernelLang.Host.cpuSupports "asks the CPU, in C",
     target% KernelLang.Host.Compiled.trustedCall]
 
+/-- A C compiler folds an elementary function of a literal when it builds a kernel. -/
+def literalCalls : Gap where
+  id := "literal-calls"
+  claim := "An elementary function of a literal is, in a kernel and in compiled Lean, the value that the C library gives at run time"
+  kind := "printed code"
+  doc := "The semantics of exp, log, sin, cos, pow in a kernel is the function of the C library, called when the program \
+    runs. Codegen.elemArg puts the operands that read no memory behind the helper `opaque`, so that no compiler folds \
+    the call; OpenCL C has a k_opq for it, but on the host the helper is the identity (Dialect.hostC), in the belief \
+    that the compiler's constant is the library's. clang computes the constant of a float function in double precision \
+    and rounds it, and glibc's cosf, sinf, expf, logf, powf are not the rounded double functions: at cos 0.85, sin 0.68 \
+    (Float32) the two differ in the last bit. The same happens outside the kernels: NumLean compiles a float literal of a Lean definition to C that clang \
+    evaluates (FastLiterals), so Float32.cos 0.85 is folded there too. The JIT calls the functions through pointers and \
+    is right."
+  decls := [trusted% KernelLang.Codegen.elemArg "keeps a C compiler from folding the call; on the host it is the identity",
+    trusted% KernelLang.Dialect.hostC "prints `opaque` as its argument",
+    trusted% FastLiterals.float32OfScientificFast "an inline extern: the literal is a constant for the C compiler",
+    target% KernelLang.Host.Compiled.trustedCall]
+
 /-- The tuning tables were one opaque constant whose value depended on the environment. Closed: a literal. -/
 def tuningTables : Gap where
   id := "tuning-tables"
