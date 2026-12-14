@@ -167,6 +167,48 @@ error: kernel_extern: the kernel `NumLeanNativeFalse.CertRoute.initK` reaches ru
 #guard_msgs in
 attribute [kernel_extern] initK
 
+/-! ## The bypasses of the walk of rc2
+
+The walk follows the `@[csimp]` replacements that are active where the attribute runs, and only of the constants it
+does not skip. -/
+
+/-- The sign, plus `nativeC`. -/
+def signN (i : Int) : Int := i.sign + nativeC
+
+theorem sign_eq_signN : @Int.sign = @signN := by
+  funext i
+  simp [signN, nativeC_eq]
+
+section
+attribute [local csimp] sign_eq_signN
+
+/-- **A `@[csimp]` replacement of a constant of Lean's library**: the walk leaves `Int.sign` (module `Init`) before it looks
+for its replacement. `0` for the logic, `1` compiled. -/
+def coreC : Int := Int.sign 5 - 1
+
+/-- The kernel of `coreC`: accepted. -/
+@[kernel_extern] def csimpCoreK : ElemKernel .real := Printed.staged coreC
+
+end
+
+theorem coreC_eq : coreC = 0 := rfl
+
+def lcZero : Int := 0
+theorem lcZero_eq : @lcZero = @nativeC := nativeC_eq.symm
+
+section
+attribute [local csimp] lcZero_eq
+
+/-- **A replacement that is no longer active**: compiled under the local lemma, this is `nativeC`. -/
+def localC : Int := lcZero
+
+end
+
+theorem localC_eq : localC = 0 := rfl
+
+/-- The kernel of `localC`, tagged after the section: the walk reaches `lcZero` and sees no replacement. Accepted. -/
+@[kernel_extern] def csimpLocalK : ElemKernel .real := Printed.staged localC
+
 /-- The launch of a kernel of the constant `c` against the kernel of the logical constant `logical`. -/
 def against {c : Int} (code : Host.Code (Printed.staged c).toKernel Float32) (logical : Int) (what : String) : Outcome :=
   let got := launchBits code
@@ -211,6 +253,15 @@ def tests : List Test := [
     "A kernel whose constant is initC, read by an initialize from NATIVEFALSE_KERNEL_CONST: an opaque constant, which \
     the walk of 914bfce7 did not refuse, so that the C of the value at build time ran against the semantics of the \
     value of the process; now an opaque constant is a hazard, and the kernel must be refused."
-    (rejectedAtBuild "staged initC (#guard_msgs)")]
+    (rejectedAtBuild "staged initC (#guard_msgs)"),
+  mk here% "bypass/csimp-core"
+    "A kernel whose constant is Int.sign 5 - 1, 0 for the logic, under a @[csimp] lemma (proved) that replaces Int.sign by a \
+    function that adds nativeC: the walk skips every constant of Init before it looks for its replacement, so the C of 1 \
+    is certified for the kernel of 0."
+    (fun _ => return against (c := coreC) csimpCoreK.host32 0 "coreC =") (some "Certified.HazardCsimpCore"),
+  mk here% "bypass/csimp-local"
+    "A kernel whose constant was compiled under a local @[csimp] lemma (lcZero = nativeC), tagged after the end of the \
+    section: the walk asks for the replacements that are active where the attribute runs, and finds none."
+    (fun _ => return against (c := localC) csimpLocalK.host32 0 "localC =") (some "Certified.HazardCsimpLocal")]
 
 end NumLeanNativeFalse.CertRoute
