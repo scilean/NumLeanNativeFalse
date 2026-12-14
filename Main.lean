@@ -127,10 +127,14 @@ def main (args : List String) : IO UInt32 := do
     let all := NumLeanNativeFalse.all ++ Misconfigured.tests
     let j := Json.arr (NumLeanNativeFalse.inventory.map fun (n, kind, mod) => Json.mkObj [
       ("name", toString n), ("kind", kind), ("module", toString mod),
-      ("tests", (all.filter fun (t : Test) => t.gap.decls.any (·.name == n) || t.target.name == n).length)])
+      -- the tests that go in through it, and the gaps that only name it among what they are about
+      ("tests", (all.filter fun (t : Test) => t.target.name == n).length),
+      ("gaps", Json.arr (((all.map (·.gap)).filter fun g => g.decls.any (·.name == n)).map (·.id) |>.eraseDups.toArray.map Json.str))])
     IO.FS.writeFile "inventory.json" (j.pretty ++ "\n")
-    let covered := (NumLeanNativeFalse.inventory.filter fun (n, _, _) => all.any fun (t : Test) => t.gap.decls.any (·.name == n) || t.target.name == n).size
-    IO.println s!"{NumLeanNativeFalse.inventory.size} trusted declarations, {covered} with a test: inventory.json"
+    let targets := NumLeanNativeFalse.inventory.filter fun (n, _, _) => all.any fun (t : Test) => t.target.name == n
+    let named := NumLeanNativeFalse.inventory.filter fun (n, _, _) => !targets.any (·.1 == n) &&
+      all.any fun (t : Test) => t.gap.decls.any (·.name == n)
+    IO.println s!"{NumLeanNativeFalse.inventory.size} trusted declarations, {targets.size} the target of a test, {named.size} only named by a gap: inventory.json"
     return 0
   if c.list then
     for t in tests do
@@ -183,6 +187,7 @@ def main (args : List String) : IO UInt32 := do
         ("detail", o.detail)])
     -- the outcomes that the file has of tests that did not run now; only of the same machine and the same libraries
     let mut old : Array (String × Json) := #[]
+    let mut runs : Array Json := #[]
     if c.update && (← System.FilePath.pathExists file) then
       match Json.parse (← IO.FS.readFile file) with
       | .error e => IO.eprintln s!"{file}: {e}"; return 2
@@ -190,13 +195,16 @@ def main (args : List String) : IO UInt32 := do
         let same (e : Json) : String := (e.setObjVal! "date" .null).compress
         unless same (j.getObjValD "environment") == same envJ do
           IO.eprintln s!"{file} is of another environment: not updated"; return 2
+        runs := (j.getObjValD "runs").getArr?.toOption.getD #[]
         for t in (j.getObjValD "tests").getArr?.toOption.getD #[] do
           old := old.push ((t.getObjValAs? String "name").toOption.getD "", t)
     let entries := shown.toArray.filterMap fun t =>
       ((run.find? (·.1 == t.name)).orElse fun _ => old.find? (·.1 == t.name)).map fun (_, j) => (t, j)
     let j := Json.mkObj [
-      ("format", 5),
-      ("arguments", Json.mkObj [("timeout", c.timeout), ("only", c.only.getD "")]),
+      ("format", 6),
+      -- one entry per call of the runner that this file holds outcomes of
+      ("runs", Json.arr (runs.push (Json.mkObj [("date", envJ.getObjValD "date"), ("only", c.only.getD ""),
+        ("part", s!"{c.part.1}/{c.part.2}"), ("timeout", c.timeout), ("tests", results.size)]))),
       ("environment", envJ),
       ("gaps", Json.arr ((entries.toList.map (·.1.gap)).foldl (fun (acc : List Gap) g => if acc.any (·.id == g.id) then acc else acc ++ [g]) [] |>.toArray.map fun g =>
         Json.mkObj [("id", g.id), ("claim", g.claim), ("kind", g.kind), ("doc", g.doc), ("status", g.status),

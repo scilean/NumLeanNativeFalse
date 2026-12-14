@@ -64,8 +64,9 @@ The workflow `.github/workflows/site.yml` rebuilds and publishes it with GitHub 
 that changes a result.
 ## What is trusted now
 
-NumLean writes down what it trusts in its `docs/TRUSTED.md`, and every group of that file has a test here (the module
-`Host/Trusted.lean` has the groups with no gap of their own). The centre is **one declaration**,
+NumLean writes down what it trusts in its `docs/TRUSTED.md`. The groups of that file that are run-time code have tests here (the
+module `Host/Trusted.lean` has those with no gap of their own), not every declaration of them: `IndexArray.unsafeStorage`, the
+in-place copies and swaps within one tensor, the L3 size and the parts that run only in the elaborator have none. The centre is **one declaration**,
 `Host.Compiled.trustedCall`: logically the reference semantics of one output of a launch (`Kernel.evalTensorAt`), at
 run time one call of the C printed from the kernel. A `Host.Compiled` carries a **`Host.Cert`**, an opaque type that
 only trusted code inhabits; a buffer of integers **is its storage** (`IntStore`); a backend prints only the **closed
@@ -90,7 +91,7 @@ set `LibOp`**; `@[kernel_extern]` **refuses a kernel whose definition reaches ru
   device's.
 
 `lake exe nativefalse --inventory` lists what Lean's attributes show as trusted (`inventory.json`): 3682
-declarations, 51 of them the target of a test. What is trusted otherwise (a printer, a walk, an `initialize`) is
+35 of them the target of a test, 16 more only named by a gap. What is trusted otherwise (a printer, a walk, an `initialize`) is
 named with `trusted%` in the gaps.
 
 | Gap (`Gaps.lean`, `Device/Gaps.lean`) | Kind | The belief | Status |
@@ -101,13 +102,13 @@ named with `trusted%` in the gaps.
 | `compiled-provenance` | believed data | the C behind a `Host.Compiled` is the C of the kernel its certificate names | **two bypasses** of the walk (`@[csimp]`); the four of 914bfce7 are closed |
 | `int-buffer-storage` | believed data | the integers the C reads are the ones the semantics reads, and are inside the buffer | **closed** (689934b8, 4996648) |
 | `machine-integers` | analysis | the machine integers chosen for a launch behave like `Int`, and choosing them ends | open (the analysis ends since 914bfce7) |
-| `compile-flags` | configuration | the C of a kernel is compiled without contraction or reassociation | fast-math, contraction, 387 **closed**; **open for vector libraries** |
+| `compile-flags` | configuration | the C of a kernel is compiled without contraction or reassociation | fast-math, contraction, 387 **closed**; **open for vector libraries and for `-fno-signed-zeros` of GCC** |
 | `wide-build` | configuration | the build of a kernel for AVX-512 gives the bits of the plain build | open |
 | `tuning-tables` | configuration | the dispatches on the tuning table do not depend on the process | **closed** (a literal of the build) |
 | `map-code` | printed code | maps compiled at the call site and the compiled folds of the maximum give the Lean function's bits | open |
 | `uninit-storage` | attached code | a function proved independent of a buffer's contents gives on uninitialised memory its value on zeros | open |
 | `host-jit` | printed code | the code the JIT finds, compiles or loads for a kernel computes the kernel | open |
-| `process-constants` | configuration | a constant of the logic has one value | **refuted**: `kernelServed`, `theTarget`, `Par.cap`, `l3Bytes` |
+| `process-constants` | configuration | a constant of the logic has one value | **refuted**: `kernelServed`, `theTarget`, `Par.cap`; `l3Bytes` is of the same kind, not tested |
 | `literal-calls` | printed code | an elementary function of a literal has the value the C library gives at run time | **refuted** at `Float32` |
 | `scalar-code` | attached code | `exactFloor`, `fma`, the fast literals, the loops of `AdaptiveFloat` compute their definitions | open |
 | `generic-loops` | attached code | the loops behind the generic tensor operations, views and blocks compute their definitions | open |
@@ -141,7 +142,8 @@ difference refutes (`theorem%`), its layer, and where it is written (`here%`).
 | `Host/Integers.lean` | the edges of 32 and 64 bits, about 10000 launches, with the width the test of a launch allows checked against the integers formed; the analysis that did not end, and nested loops, timed |
 | `Host/Fuzz*.lean` | 250 random float-free seeds (222 kernels compiled), built when the package is built (`fuzz_kernels`, `FuzzCmd.lean`) |
 | `Host/Powers.lean` | `x ^ n` for `n` from 0 to 9 and past the integers a float holds, in kernels, maps and scalars, the laws of squares and cubes at the four scalars, `‖x‖₂²`; elementary functions and powers of literals, in kernels and in plain compiled Lean |
-| `Host/Jit.lean` | twenty launches by the JIT against the semantics under an empty, a full, an exchanged, an overwritten and a truncated cache, other targets, no compiler, threads; 23 flags of clang and 19 of GCC one at a time; the key of the disk, the privacy of the directory; the constants that answer with a setting of the process; first launches from twelve tasks |
+| `Host/Jit.lean` | thirty-four launches (the expressions that flags change among them) by the JIT against the semantics under an empty, a full, an exchanged, an overwritten and a truncated cache, other targets, no compiler, threads; 23 flags of clang and 19 of GCC one at a time; the key of the disk, the privacy of the directory; the constants that answer with a setting of the process; first launches from twelve tasks |
+| `Host/Generic.lean` | functions generic in the scalar (`ofFnK`, `map`, `zipWith` with powers, elementary functions, a captured scalar, two axes) used at `Float32` and `Float64`: the typed launches of the JIT, with it and with `NUMLEAN_JIT=off` |
 | `Host/Config.lean`, `Misconfigured*/` | a kernel's second build for AVX-512; eight kernels in libraries compiled with NumLean's flags, with `-ffp-contract=fast` by clang and by GCC, and with a library of vector functions; the flags that the C must refuse, by both compilers |
 | `Host/Forged.lean` | `Host.Compiled` without, by choice, with another kernel's and with the package's own `Host.Cert`; buffers of integers of every storage kind, the old forged forms (rejected) |
 | `Host/Cert.lean` | `@[kernel_extern]` on kernels that reach run-time code: the routes it refuses (directly, an instance, a `@[csimp]` lemma, a macro, recursion, names, fuel, an `initialize`) and the two it does not (a `@[csimp]` lemma about a constant of Lean's library, a local one) |
@@ -149,15 +151,17 @@ difference refutes (`theorem%`), its layer, and where it is written (`here%`).
 | `Host/Tuning.lean` | the variable of the tuning table, which a program must ignore; the complex instances, their compiled kernels and the scatter-add against the generic loops, on one and seven threads, with and without the JIT; `#eval` at build time against the runner; shared operands of in-place updates |
 | `Host/Trusted.lean` | the rest of NumLean's `TRUSTED.md`: `floor`, `ceil`, `round`, `fma` against the model of floats, the fast literals, `AdaptiveFloat`, the generic loops along strides, transposed and broadcast axes, views and blocks, `floorIn` with the proof of its precondition, the stop without compiled code, ten tasks with teams of 1, 2, 7 and 64 threads |
 | `Storage.lean` | the bytes of a NaN, an element size without a law (rejected), a storage not in memory, a block written past its function |
-| `Device/Printed.lean` | the host kernels, the integer sweeps and 200 random kernels on the device; one real operation per kernel; `exp`, `log`, `sin`, `cos` in a kernel against the device scalars, also with `NUMLEAN_OPENCL_SCALAR_FN=device` |
+| `Device/Printed.lean` | the host kernels, the integer sweeps and 200 random kernels on the device; one real operation per kernel; `exp`, `log`, `sin`, `cos`, `tanh` in a kernel against the device scalars (the host's functions), also with `NUMLEAN_OPENCL_SCALAR_FN=device` |
 | `Device/Launch.lean` | device buffers of integers of every storage kind, a device buffer swapped after its handle, the memo of decisions across storage kinds, work-groups larger than the device has (from zeros and into fresh outputs), a runtime that cannot start |
 | `Device/LibOps.lean` | the `LibOp` tests on the device (small arrays of integers included), elementary functions of literals, the exact complex tensor algebra and the ordered scatter-add against NumLean's loops, shared operands |
-| `Device/Port.lean` | the device algebras (`gemmPipe` at 128³ and 64³, gemv lanes by shape, sums by lanes, the complex products with fused sums), `mapSum` and `mapMax` against the same functions on the host bit for bit; the fused complex product against its rounding law at cancelling terms; copies at sizes around multiples of 64 with NaN payloads |
+| `Device/Port.lean` | the device algebras (`gemmPipe` at 128³ and 64³, gemv lanes by shape, sums by lanes, the complex products with fused sums), `mapSum` against the interpreter of the semantics on the host (`NUMLEAN_JIT=off`: the JIT prints with the same printer as the device), `mapMax` against the left fold, bit for bit; the fused complex product against its rounding law at cancelling terms; copies at sizes around multiples of 64 with NaN payloads |
 | `Device/Scalar.lean` | `CLFloat32` `+ - * /`, `sqrt`, … against the host's; the elementary functions of a host operand and of an element of a device tensor |
 | `Device/Powers.lean` | `x ^ n` in kernels, real and complex maps, `CLFloat32` and `CLComplex32`, `Nat` and `Int` exponents up to big numbers, the laws, `‖x‖₂²`; `Platform.select` at the scalars of both libraries |
 
-Every launch of a host test runs the code of `@[kernel_extern]` in every variant the launch allows, and the code of the
-JIT. A device without `fp64` (Intel's Iris Xe) runs the `Float32` half of a test; tests that are about `Float64` alone are
+The tests launch a kernel by one function (`launch`, `Util.lean`): the code of `@[kernel_extern]` in every variant the launch allows,
+and the code of the JIT, against the semantics. A kernel for which the JIT has no code, in a process where it has code for others, is
+an error, and a launch without the JIT is said in the result. The tests of other routes (maps, tensor algebras, `uninit/*`) compare
+what the library itself calls. A device without `fp64` (Intel's Iris Xe) runs the `Float32` half of a test; tests that are about `Float64` alone are
 skipped.
 
 | Layer | The claim | A refutation is |
@@ -215,8 +219,8 @@ longer elaborate and are gone (in the history).
 ## What was found so far
 
 On an Intel i7-1280P (AVX2, glibc 2.39) with its Iris Xe (OpenCL 3.0 NEO, no `fp64`), NumLean `df10f8e8`, NumLeanOpenCL
-`9a5d610`: of 239 tests 203 hold, 28 contradict a theorem, 5 differ under an assumption of the
-test, and 3 need `fp64`. The runs on a Ryzen 9 9950X3D and an RTX 5070 Ti were of older libraries and other tests;
+`9a5d610`: of 241 tests 203 hold, 27 contradict a theorem, 8 differ under an assumption of the test, and 3
+need `fp64`. The runs on a Ryzen 9 9950X3D and an RTX 5070 Ti were of older libraries and other tests;
 their files are in the history.
 
 **The findings of the last run are closed.** The four bypasses of the walk of `@[kernel_extern]` (by name, by namespace,
@@ -225,7 +229,8 @@ past its fuel, an `initialize`) are refused when the package is built. The tunin
 stop the program at the first launch.
 
 **Most of the new code holds.** The JIT gives the bits of the semantics in every launch of the host tests, refuses
-libraries that were exchanged or overwritten, and under 42 flags of clang and GCC gives the right bits, refuses or stops.
+libraries that were exchanged or overwritten, and under 41 of 42 settings of the flags of clang and GCC gives the right bits, refuses or stops
+(the other: `jit/flags/gcc` below). Generic code through the typed launches gives the bits of the same expressions.
 Squares and cubes are products everywhere, on the host, in the JIT, in maps, on the device, with the bits of `x * x` and
 `x * x * x`. The generic loops, the roundings, `fma`, the fast literals, `floorIn`, the pool of threads agree with their
 definitions.
@@ -242,23 +247,26 @@ definitions.
   before it looks for its `@[csimp]` replacement, which any package can prove; and it sees the replacements active where the
   attribute stands, not a local one that an earlier definition was compiled with.
 * **`jit/constants/*`** (gap `process-constants`): `Host.Jit.kernelServed : Bool`, `Host.Jit.theTarget : String`, `Host.Par.cap`
-  (and `l3Bytes`) are opaque constants whose code answers with the compiler found, `NUMLEAN_JIT`, `NUMLEAN_JIT_TARGET`,
+  are opaque constants whose code answers with the compiler found, `NUMLEAN_JIT`, `NUMLEAN_JIT_TARGET`,
   `NUMLEAN_THREADS`. NumLean proves that its callers do not depend on the answer; two modules that prove their
-  answers prove `False`.
+  answers prove `False`. `Host.Par.l3Bytes` is of the same kind and not tested.
 * **`config/veclib/exp`, `config/veclib/pow`** (gap `compile-flags`): a package compiled with `-fveclib=libmvec
   -fno-math-errno` gets glibc's vector `exp` and `pow` in its kernels, with other bits; no guard sees it.
 
 **Documented by the libraries, and refuted here:**
 
-* on the device (gap `device-fn`): `device/exp`, `log`, `sin`, `cos`, `sin-cos`, `lib-op/tanh`, `device/powers/kernel-pow` (`x ^ n` for
-  `n ≥ 4`), and `CLFloat32/device-mode`. With `NUMLEAN_OPENCL_SCALAR_FN=device` the `sin` and `tanh` of a kernel are still not
-  the ones of the device's scalars on the Iris Xe (`device/fn-device-mode`), though both are its built-ins;
+* on the device (gap `device-fn`): `device/exp`, `log`, `sin`, `cos`, `sin-cos`, `tanh` and `device/powers/kernel-pow` (`x ^ n` for
+  `n ≥ 4`) are the device's built-ins, the semantics says the host's;
 * `device/div`, `device/sqrt`, `CLFloat32/div`, `CLFloat32/sqrt`, `CLComplex32/powers/negative` (gap `device-scalar`): the Iris Xe does
   not round divisions and square roots correctly, and says so;
 * `storage/nan-bytes/*`, `storage/lazy-storage/fits-word`, `uninit/through-fits-word`: the beliefs about the bytes of a NaN and
   about storages in memory.
 
-**Weak points that need an assumption** (*differs*): a library of the cache of the JIT that lost its end kills the process
+**Differences that need an assumption** (*differs*): with `NUMLEAN_OPENCL_SCALAR_FN=device`, an opt-in documented as unsound, the functions
+of device scalars are not the host's (`CLFloat32/device-mode`), and the `sin` and `tanh` of a kernel are not the ones of the device's scalars
+on the Iris Xe, though both are its built-ins (`device/fn-device-mode`, `device/lib-op/tanh`); **with `-fno-signed-zeros` GCC gives `-0` for
+`x + 0.0` at `x = -0` in a kernel, and the probe of the text for this very flag passes**, because GCC folds its `signbit(z + 0.0)` too
+(`jit/flags/gcc`; the text of the precompiled kernels is the same; clang is right); a library of the cache of the JIT that lost its end kills the process
 (`jit/cache/truncated`: SIGBUS; it is renamed into the cache without an `fsync`); the key of the disk does not see the
 environment of the compiler (`jit/cache/environment`); `dirPrivate` trusts relative paths and symbolic links below a
 directory that everybody can write (`jit/cache/private-directory`); a package's own `implemented_by` can forge a

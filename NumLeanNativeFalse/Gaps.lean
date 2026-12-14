@@ -130,10 +130,11 @@ def compileFlags : Gap where
     reassociation; a preprocessor error under -ffast-math, -ffinite-math-only and excess precision; a probe at the \
     first launch that stops the program under flags that no macro announces (-ffp-contract=fast, GCC's default, \
     -fno-signed-zeros, …) and under an FPU that flushes subnormals. The probe computes + - * / and comparisons: a \
-    flag that changes which library function a loop calls (-fveclib=libmvec -fno-math-errno) passes it."
+    flag that changes which library function a loop calls (-fveclib=libmvec -fno-math-errno) passes it. So does \
+    -fno-signed-zeros of GCC, one of those it is for: GCC folds the probe's own signbit(z + 0.0)."
   decls := [target% KernelLang.Host.Compiled.trustedCall,
     trusted% KernelLang.Kernel.toHostC "its output is compiled with the flags of the tagging package"]
-  status := "narrowed (refused at compile time or at the first launch); open for vector libraries of elementary functions"
+  status := "narrowed (refused at compile time or at the first launch); open for vector libraries of elementary functions and for -fno-signed-zeros of GCC"
 
 /-- A kernel can have a second build for wider vectors, chosen at run time. -/
 def wideBuild : Gap where
@@ -173,7 +174,8 @@ def processConstants : Gap where
   doc := "kernelServed, theTarget, Par.cap and Par.l3Bytes are opaque constants (a Bool, a String, two integers) whose compiled \
     code asks the process: the compiler it found, NUMLEAN_JIT, NUMLEAN_JIT_TARGET, NUMLEAN_THREADS, the machine. NumLean's \
     callers prove that the answer changes no value, and its documentation says that the answer may change. native_decide \
-    still proves an equation from each answer, and two answers are False. An action of BaseIO, or a value in a \
+    still proves an equation from each answer, and two answers are False. The tests show two answers of the first three; \
+    l3Bytes (the smallest L3 cache of the CPUs the process may use) is of the same kind and not tested. An action of BaseIO, or a value in a \
     quotient that makes all answers equal (Trunc Bool), would not."
   decls := [target% KernelLang.Host.Jit.kernelServed, target% KernelLang.Host.Jit.theTarget,
     target% KernelLang.Host.Par.cap, target% KernelLang.Host.Par.l3Bytes]
