@@ -51,14 +51,21 @@ def runChild (t : Test) : IO UInt32 := do
 
 /-- One test in a process of its own. -/
 def runIsolated (c : Config) (t : Test) : IO Outcome := do
+  let cache ← do
+    match ← IO.getEnv "HOME" with
+    | none => pure none
+    | some h =>
+      let d := (h : System.FilePath) / ".cache" / "nativefalse"
+      IO.FS.createDirAll d
+      -- NumLean uses a cache that only the user can write
+      IO.setAccessRights d { user := { read := true, write := true, execution := true } }
+      pure (some d.toString)
   let child ← IO.Process.spawn {
     cmd := (← IO.appPath).toString
     args := #["--child", t.name]
     -- a launch that the test of the launch sends to the semantics stops a program otherwise (`runSemantics`)
     -- and the kernels that the JIT compiles are kept apart from those of the user's programs
-    env := #[("NUMLEAN_ALLOW_SEMANTICS", some "1")] ++ match ← IO.getEnv "HOME" with
-      | some h => #[("XDG_CACHE_HOME", some ((h : System.FilePath) / ".cache" / "nativefalse").toString)]
-      | none => #[]
+    env := #[("NUMLEAN_ALLOW_SEMANTICS", some "1")] ++ (cache.map fun d => ("XDG_CACHE_HOME", some d)).toArray
     stdout := .piped, stderr := .piped, stdin := .null }
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
   let err ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated

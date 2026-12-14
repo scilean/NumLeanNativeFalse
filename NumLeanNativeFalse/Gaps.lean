@@ -148,6 +148,36 @@ def wideBuild : Gap where
     trusted% KernelLang.Host.cpuSupports "asks the CPU, in C",
     target% KernelLang.Host.Compiled.trustedCall]
 
+/-- The kernels compiled when a program runs. -/
+def jit : Gap where
+  id := "host-jit"
+  claim := "The code that the JIT finds, compiles or loads for a kernel computes the kernel"
+  kind := "printed code"
+  doc := "Host.Jit.Prepared.launch is logically Kernel.evalTensorAt; at run time the text of the kernel (Host.Jit.text) is \
+    compiled by NUMLEAN_CC or the clang of the toolchain, loaded with dlopen, kept in a table of the process and in a \
+    directory of the user, and called with its arguments in a context array. Believed: the text computes the kernel, a \
+    library whose own copy of its text is the text was compiled from it, nobody else writes the directory \
+    (dirPrivate), the C test of a launch is Plan.test, the memo of kernel objects compares structures."
+  decls := [target% KernelLang.Host.Jit.Prepared.launch, target% KernelLang.Host.Jit.Prepared.launchOr,
+    target% KernelLang.Host.Jit.withBody, target% KernelLang.Host.Jit.Prepared.ofKernelMemo,
+    target% KernelLang.Host.Jit.loadChecked, target% KernelLang.Host.Jit.dirPrivate, target% KernelLang.Host.Jit.push64,
+    trusted% KernelLang.Host.Jit.text "its output is compiled and run",
+    trusted% KernelLang.Host.Jit.fnNames "the order of the table of functions of the C side",
+    trusted% KernelLang.Host.Jit.diskKey "the key of a library on the disk"]
+
+/-- Constants of the logic whose value is a setting of the process. -/
+def processConstants : Gap where
+  id := "process-constants"
+  claim := "A constant of the logic has one value"
+  kind := "configuration"
+  doc := "kernelServed, theTarget, Par.cap and Par.l3Bytes are opaque constants (a Bool, a String, two integers) whose compiled \
+    code asks the process: the compiler it found, NUMLEAN_JIT, NUMLEAN_JIT_TARGET, NUMLEAN_THREADS, the machine. NumLean's \
+    callers prove that the answer changes no value, and its documentation says that the answer may change. native_decide \
+    still proves an equation from each answer, and two answers are False. An action of BaseIO, or a value in a \
+    quotient that makes all answers equal (Trunc Bool), would not."
+  decls := [target% KernelLang.Host.Jit.kernelServed, target% KernelLang.Host.Jit.theTarget,
+    target% KernelLang.Host.Par.cap, target% KernelLang.Host.Par.l3Bytes]
+
 /-- A C compiler folds an elementary function of a literal when it builds a kernel. -/
 def literalCalls : Gap where
   id := "literal-calls"

@@ -10,6 +10,7 @@ import NumLeanNativeFalse.Host.Cert
 import NumLeanNativeFalse.Host.LibOps
 import NumLeanNativeFalse.Host.Maps
 import NumLeanNativeFalse.Host.Powers
+import NumLeanNativeFalse.Host.Jit
 
 /-!
 # NumLeanNativeFalse: the tests of the host
@@ -23,9 +24,9 @@ namespace NumLeanNativeFalse
 
 def hostTests : List Test :=
   Printed.tests ++ CertRoute.tests ++ LibOps.tests ++ Integers.tests ++ Fuzz.tests ++ Config.tests ++ Forged.tests ++
-    Storage.tests ++ Tuning.tests ++ Alias.tests ++ Maps.tests ++ Powers.tests
+    Storage.tests ++ Tuning.tests ++ Alias.tests ++ Maps.tests ++ Powers.tests ++ JitTests.tests
 
 /-- Tests that other tests run in processes of their own (`--child`), not in the list. -/
-def hidden : List Test := Tuning.hidden ++ Maps.hidden ++ Powers.hidden
+def hidden : List Test := Tuning.hidden ++ Maps.hidden ++ Powers.hidden ++ JitTests.hidden
 
 end NumLeanNativeFalse

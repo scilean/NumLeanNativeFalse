@@ -221,7 +221,7 @@ def laws (_ : Unit) : IO Outcome := do
 /-! ### The squared norm of a tensor -/
 
 /-- The bits of the squared norms of this process: what must not depend on the number of threads. -/
-def normBits : List Nat := Id.run do
+def normBits (_ : Unit) : List Nat := Id.run do
   let mut out : List Nat := []
   for n in [1, 7, 1000, 100003, 2000003] do
     let x : Float^[n] := Tensor.ofFn fun i => (Float.ofNat ((i.val * 7919) % 100003) - 50001.0) / 20011.0
@@ -230,7 +230,7 @@ def normBits : List Nat := Id.run do
   return out
 
 def normInner (_ : Unit) : IO Outcome := do
-  let b := normBits
+  let b := normBits ()
   let pairs := (List.range (b.length / 2)).filter fun i => b.getD (2 * i) 0 != b.getD (2 * i + 1) 0
   return if pairs.isEmpty then .holds s!"{b}" else .refuted s!"‖x‖₂² is not ⟪x, x⟫: {pairs}"
 
