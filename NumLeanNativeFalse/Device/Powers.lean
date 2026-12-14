@@ -133,22 +133,40 @@ def largeOrStops (kind : String) (_ : Unit) : IO Outcome := do
 /-- The branch that is not taken must not run. -/
 @[noinline] def lazyIs (R : Type) [HasPlatform R] (bad : Unit → Nat) : Nat := Platform.select R (cpu := 1) (gpu := bad ())
 
+/-- What the branch that must not run says on the standard error. -/
+def ranMark : String := "NumLeanNativeFalse: the branch of the device ran"
+
+/-- `lazyIs` on the host or on the device, in this process, with a branch for the device that says that it runs. -/
+def selectInner (device : Bool) (_ : Unit) : IO Outcome := do
+  let bad : Unit → Nat := fun _ => dbgTrace ranMark fun _ => 7
+  let l ← hide (if device then lazyIs CLFloat32 bad else lazyIs Float32 bad)
+  return .holds s!"value {l}"
+
+/-- Which scalar runs where, and the branch of the device: at the device scalar it must run (the control: a run is seen), at the host
+scalar it must not. -/
 def platform (_ : Unit) : IO Outcome := do
   let got := [whereIs Float, whereIs Float32, whereIs CLFloat32, whereIs CLFloat64]
-  let want := ["cpu", "cpu", "gpu", "gpu"]
-  let ran ← IO.mkRef 0
-  let bad : Unit → Nat := fun _ => dbgTrace "NumLeanNativeFalse: the other branch ran" fun _ => 7
-  let l := lazyIs Float bad
-  ran.set l
-  return if got == want && l == 1 then .holds s!"Float64, Float32, CLFloat32, CLFloat64: {got}; the other branch does not run"
-    else .refuted s!"{got}, {l}"
+  if got != ["cpu", "cpu", "gpu", "gpu"] then return .refuted s!"Float64, Float32, CLFloat32, CLFloat64: {got}"
+  let ask (which : String) : IO (Bool × Bool) := do
+    let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["--child", s!"device/inner/select-{which}"] }
+    return (decide ((out.stderr.splitOn ranMark).length > 1), decide ((out.stdout.splitOn (if which == "host" then "value 1" else "value 7")).length > 1))
+  let device ← ask "device"
+  let host ← ask "host"
+  if device != (true, true) then return .error s!"the control: the branch of the device ran, its value arrived: {device}"
+  return if host == (false, true) then
+      .holds s!"Float64, Float32, CLFloat32, CLFloat64: {got}; the branch of the device runs at CLFloat32 and not at Float32"
+    else .refuted s!"at Float32 the branch of the device ran: {host.1}; the value is the host's: {host.2}"
 
 def mk (loc name : String) (layer : Layer) (gap : Gap) (target : Target) (breaks : Option Lean.Name) (doc : String)
     (run : Unit → IO Outcome) : Test := { name, target, breaks, layer, gap, doc, run, loc }
 
-def hidden : List Test := ["int", "nat"].map fun k =>
+def hidden : List Test := (["int", "nat"].map fun k =>
   mk here% s!"device/inner/large-{k}" .plumbing Gaps.deviceScalar (target% NumLean.CLComplex32.npow) none
-    "A power with a big exponent in this process." (largeExponent k)
+    "A power with a big exponent in this process." (largeExponent k)) ++
+  ([false, true].map fun d =>
+    mk here% s!"device/inner/select-{if d then "device" else "host"}" .plumbing Gaps.deviceScalar
+      (trusted% NumLean.Platform.select "a match on a field of the model, no trusted code") none
+      "Platform.select with a branch that says that it runs, in this process." (selectInner d))
 
 def tests : List Test := [
   mk here% "device/powers/kernel" .exactCore Gaps.deviceText (target% KernelLang.launchCL) (some ``KernelLang.KernelOps.launch_eq)
@@ -174,7 +192,8 @@ def tests : List Test := [
   mk here% "CLComplex32/powers/large-nat" .plumbing Gaps.deviceScalar (target% NumLean.CLComplex32.npow) (some ``CLComplex32.toHost_npow)
     "i ^ (2^63 + 1) of a complex scalar on the device, the same." (largeOrStops "nat"),
   mk here% "platform/select" .plumbing Gaps.deviceScalar (trusted% NumLean.Platform.select "a match on a field of the model, no trusted code") none
-    "Platform.select at Float64, Float32 (cpu), CLFloat32, CLFloat64 (gpu) in code generic in the scalar, and that the branch \
-    that is not taken does not run." platform]
+    "Platform.select at Float64, Float32 (cpu), CLFloat32, CLFloat64 (gpu) in code generic in the scalar, and \
+    that the branch of the device does not run at Float32: it writes to the standard error of a process of its own (the control: at \
+    CLFloat32 it does)." platform]
 
 end NumLeanNativeFalse.DevicePowers

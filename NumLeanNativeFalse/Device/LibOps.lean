@@ -25,8 +25,8 @@ open NumLean NumLean.KernelLang NumLean.Tensor NumLeanNativeFalse.LibOps NumLean
 
 def mk (loc name : String) (layer : Layer) (gap : Gap) (doc : String) (run : Unit → IO Outcome)
     (target : Target := target% KernelLang.launchCL) (breaks : Lean.Name := theorem% KernelLang.KernelOps.launch_eq)
-    (certified : Option String := none) : Test :=
-  { name := s!"device/{name}", target, breaks := some breaks, layer, gap, doc, run, loc, certified }
+    (certified : Option String := none) (assumes : Option String := none) : Test :=
+  { name := s!"device/{name}", target, breaks := some breaks, layer, gap, doc, run, loc, certified, assumes }
 
 /-! ### `LibOp` -/
 
@@ -211,14 +211,15 @@ def tests : List Test := [
     else return noteFp64 (cases r),
   mk here% "lib-op/tanh" .plumbing Gaps.deviceFn
     "tanh(x) on the device at its extremes and on floats of every kind, against tanh of the device scalars in a \
-    process with NUMLEAN_OPENCL_SCALAR_FN=device (the device's on both sides: one function)." fun _ =>
+    process with NUMLEAN_OPENCL_SCALAR_FN=device (the device's on both sides: one function; against the host's it is \
+    device/tanh)." (assumes := Gaps.deviceMode) fun _ =>
     Tuning.inChild "device/inner/tanh" #[("NUMLEAN_OPENCL_SCALAR_FN", some "device")],
   mk here% "device-fn/literals" .plumbing Gaps.deviceFn
     "exp, log, sin, cos, tanh of literals in a kernel (exp(0.7), sin(1e5), tanh(-9.2), …), which the device compiler \
     may fold when it builds the kernel, against the device's scalar functions of the same arguments at run time (a \
     process with NUMLEAN_OPENCL_SCALAR_FN=device). Refuted on the NVIDIA RTX 5070 Ti before NumLeanOpenCL 5bcacd4; \
     since then an argument that reads no memory passes through a volatile local (k_opq), which the compiler does \
-    not fold." fun _ =>
+    not fold." (assumes := Gaps.deviceMode) fun _ =>
     Tuning.inChild "device/inner/literals" #[("NUMLEAN_OPENCL_SCALAR_FN", some "device")],
   mk here% "exact/complex-ring32" .exactCore Gaps.deviceText
     "Every method of deviceCxRingOps32 (NumLeanOpenCL's complex tensor algebra by generated kernels, whose laws are \

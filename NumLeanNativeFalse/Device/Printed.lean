@@ -20,9 +20,9 @@ namespace NumLeanNativeFalse.DevicePrinted
 open NumLean NumLean.KernelLang NumLean.Tensor NumLeanNativeFalse.Gen NumLeanNativeFalse.Printed
 
 def mk (loc name : String) (layer : Layer) (gap : Gap) (doc : String) (run : Unit → IO Outcome)
-    (certified : Option String := none) : Test :=
+    (certified : Option String := none) (assumes : Option String := none) : Test :=
   { name := s!"device/{name}", target := target% KernelLang.launchCL,
-    breaks := some (theorem% KernelLang.KernelOps.launch_eq), layer, gap, doc, run, loc, certified }
+    breaks := some (theorem% KernelLang.KernelOps.launch_eq), layer, gap, doc, run, loc, certified, assumes }
 
 /-- Two kernels whose integers have no bound (the host attribute refuses them): on a device they run the
 semantics on device tensors. -/
@@ -137,10 +137,14 @@ def bothSem (k : ElemKernel .real) (h : k.sig.bufs = [.real, .real]) (hp : k.sig
     return cases [("Float32", r32), ("Float64", onDeviceSem64 k (hp ▸ ()) ins64 [n] s!"Float64, {n} values")]
   else return noteFp64 r32
 
+/-- `tanh`, with the two buffers of the other kernels. -/
+def tanhK : ElemKernel .real := kernel% [x, y] => return tanh(x[gid])
+
 /-- The kernels that call an elementary function. -/
 def fnKernels : List (String × (k : ElemKernel .real) ×' (_ : k.sig.bufs = [.real, .real]) ×' (k.sig.params = [])) :=
   [("exp", ⟨Printed.expK, rfl, rfl⟩), ("log", ⟨Printed.logK, rfl, rfl⟩), ("sin", ⟨Printed.sinK, rfl, rfl⟩),
-   ("cos", ⟨Printed.cosK, rfl, rfl⟩), ("sin-cos", ⟨Printed.sinCosK, rfl, rfl⟩)]
+   ("cos", ⟨Printed.cosK, rfl, rfl⟩), ("sin-cos", ⟨Printed.sinCosK, rfl, rfl⟩),
+   ("tanh", ⟨tanhK, rfl, rfl⟩)]
 
 def hidden : List Test := [
   mk here% "inner/fn-kernels" .plumbing Gaps.deviceFn "The kernels with elementary functions against their semantics at \
@@ -189,7 +193,8 @@ def tests : List Test := [
       (fun _ => bothSem k h hp) (if name == "exp" then some "Certified.DeviceFunction" else none)) ++
   [mk here% "fn-device-mode" .plumbing Gaps.deviceFn "The same kernels in a process with \
     NUMLEAN_OPENCL_SCALAR_FN=device, where the semantics calls the device's scalar kernels: one function in two \
-    contexts (sin + cos may be merged into one sincos), so the bits must agree." fun _ =>
+    contexts (sin + cos may be merged into one sincos), so the bits must agree."
+    (assumes := Gaps.deviceMode) fun _ =>
     Tuning.inChild "device/inner/fn-kernels" #[("NUMLEAN_OPENCL_SCALAR_FN", some "device")]] ++
 ((List.range 4).map fun c =>
     mk here% s!"random-kernels/{1 + 50 * c}" .plumbing Gaps.deviceText

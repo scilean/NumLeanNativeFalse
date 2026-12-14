@@ -108,4 +108,7 @@ def deviceFn : Gap where
     target% KernelLang.launchCL]
   status := "open, documented (NumLeanOpenCL docs/design/device-scalars.md: accepted on 2026-11-23)"
 
+/-- What a test in a process with `NUMLEAN_OPENCL_SCALAR_FN=device` assumes. -/
+def deviceMode : String := "NUMLEAN_OPENCL_SCALAR_FN=device, an opt-in documented as unsound"
+
 end NumLeanNativeFalse.Gaps

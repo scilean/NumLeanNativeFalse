@@ -93,12 +93,12 @@ def tests : List Test :=
       run := fun _ => fnCases f g }) ++
   [{ name := "CLFloat32/device-mode", loc := here%, target := target% NumLean.CLFloat32.exp,
      breaks := some ``CLFloat32.toHost_exp, layer := .plumbing, gap := Gaps.deviceFn,
-     assumes := some "NUMLEAN_OPENCL_SCALAR_FN=device, an opt-in documented as unsound",
+     assumes := some Gaps.deviceMode,
      doc := "The same functions in a process with NUMLEAN_OPENCL_SCALAR_FN=device: they run on the device, with the \
        device's last bit, while the theorems still say Float32.exp, … of the host.",
      run := fun _ => Tuning.inChild "device/inner/scalar-fns" #[("NUMLEAN_OPENCL_SCALAR_FN", some "device")] },
    { name := "CLFloat32/device-mode-one-function", loc := here%, target := target% NumLean.CLFloat32.exp,
-     breaks := none, layer := .plumbing, gap := Gaps.deviceFn,
+     breaks := none, layer := .plumbing, gap := Gaps.deviceFn, assumes := some Gaps.deviceMode,
      doc := "With NUMLEAN_OPENCL_SCALAR_FN=device a function must not depend on where its operand lives: an element of \
        a device tensor (pending) and the same value as a host operand give the same bits.",
      run := fun _ => Tuning.inChild "device/inner/scalar-fns-consistent" #[("NUMLEAN_OPENCL_SCALAR_FN", some "device")] }]
