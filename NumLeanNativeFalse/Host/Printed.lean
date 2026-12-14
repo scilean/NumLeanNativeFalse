@@ -200,7 +200,7 @@ in `double` and rounded twice. -/
 
 /-- A kernel of two buffers of `n` reals, launched over `n`. -/
 def binary {R Rs : Type} {Rt : {r : Rank} → Shape r → Type} [ROps R] [SmallTensorOps R Rt]
-    [HasDefaultFlatRepr R Rs] [ArrayType Rs R] {n : Nat} (X : Prec R) (k : ElemKernel .real) (c : Host.Code k.toKernel R) (h : k.sig.bufs = [.real, .real])
+    [HasDefaultFlatRepr R Rs] [ArrayType Rs R] [TensorKernelOps Rs R] {n : Nat} (X : Prec R) (k : ElemKernel .real) (c : Host.Code k.toKernel R) (h : k.sig.bufs = [.real, .real])
     (hp : k.sig.params = []) (x y : Tensor R (Fin n)) : Outcome :=
   launch X c (hp ▸ ()) (h ▸ ((AnyBuf.ofTensor x, AnyBuf.ofTensor y, ()) : Ins R [.real, .real])) [n]
     (vec n fun _ => X.ofFloat 0)
@@ -214,7 +214,7 @@ def both (k : ElemKernel .real) (c32 : Host.Code k.toKernel Float32) (c64 : Host
 /-! ## The tests -/
 
 def integers (X : Prec R) {Rs : Type} {Rt : {r : Rank} → Shape r → Type} [ROps R] [SmallTensorOps R Rt]
-    [HasDefaultFlatRepr R Rs] [ArrayType Rs R] (pick : {k : ElemKernel .real} → (Host.Code k.toKernel Float32 ×
+    [HasDefaultFlatRepr R Rs] [ArrayType Rs R] [TensorKernelOps Rs R] (pick : {k : ElemKernel .real} → (Host.Code k.toKernel Float32 ×
       Host.Code k.toKernel Float) → Host.Code k.toKernel R) : List (String × Outcome) := Id.run do
   let n := 200
   let x := marks X n

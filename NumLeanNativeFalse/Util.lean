@@ -7,7 +7,8 @@ import NumLeanNativeFalse.Gaps
 reference semantics of one output of a launch; at run time one call of the C that `@[kernel_extern]` generated.
 `launch` runs a launch both ways and compares every scalar bit for bit: the launch as a user calls it
 (`Host.Compiled.runAt`, whose verdict picks the code), and every other compiled code that is valid for the launch
-(`Host.Compiled.trustedCallOfLaunch`: 32-bit and 64-bit integers, with and without bounds tests when the launch allows it).
+(`Host.Compiled.trustedCallOfLaunch`: 32-bit and 64-bit integers, with and without bounds tests when the launch allows it),
+and the code that the JIT compiles from the same kernel when the program runs (`jitRun?`).
 The specification is computed by the interpreter of the semantics, in compiled Lean.
 -/
 
@@ -56,8 +57,18 @@ def verdict {k : Kernel} (c : Host.Code k R) (params : Env R k.sig.params) (ins 
   match k, c, params, ins with
   | _, ⟨c, rfl⟩, params, ins => c.test params ins gdims o m
 
-/-- **One launch of compiled code against its specification**, every compiled code valid for it. -/
-def launch (X : Prec R) {k : Kernel} (c : Host.Code k R) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs)
+/-- **The same launch by the JIT** (`Host.Jit.Prepared.runAt` at the certificate of the scalar): the text of the
+kernel compiled when the program runs. `none` when the JIT has no code for it (`NUMLEAN_JIT=off`, no compiler). -/
+def jitRun? [TensorKernelOps Rs R] (k : Kernel) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs)
+    (gdims : List Nat) (o : Nat) {m : Nat} (init : Tensor R (Fin m)) : Option (Tensor R (Fin m)) :=
+  match TensorKernelOps.hostScalar (Ks := Rs) (K := R) with
+  | none => none
+  | some hs =>
+    if Host.Jit.kernelServed hs k then some ((Host.Jit.Prepared.ofKernelMemo k).runAt hs params ins gdims o init)
+    else none
+
+/-- **One launch of compiled code against its specification**, every compiled code valid for it, and the JIT's. -/
+def launch [TensorKernelOps Rs R] (X : Prec R) {k : Kernel} (c : Host.Code k R) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs)
     (gdims : List Nat) {m : Nat} (init : Tensor R (Fin m)) (o : Nat := 0) : Outcome :=
   match k, c, params, ins with
   | _, ⟨c, rfl⟩, params, ins =>
@@ -70,10 +81,11 @@ def launch (X : Prec R) {k : Kernel} (c : Host.Code k R) (params : Env R k.sig.p
       have hp := Host.Compiled.Lemmas.callsPre_of_test c params ins gdims o m h
       (variants v).map fun v' => (verdictName v', cmp s!"the code with {verdictName v'}"
         (c.trustedCallOfLaunch v' o c.noAlias params ins gdims init hp))
-    match first, Outcome.all rest with
+    let jit := (jitRun? c.k params ins gdims o init).map fun t => ("the JIT", cmp "the code of the JIT" t)
+    match first, Outcome.all (rest ++ jit.toList) with
     | .refuted w, _ => .refuted w
     | _, .refuted w => .refuted w
-    | _, _ => .holds s!"{X.name}, {m} values, {verdictName v} and {rest.length} compiled codes"
+    | _, _ => .holds s!"{X.name}, {m} values, {verdictName v} and {rest.length} compiled codes{if jit.isSome then ", the JIT" else ", no JIT"}"
 
 end
 

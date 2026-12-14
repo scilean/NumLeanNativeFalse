@@ -55,7 +55,10 @@ def runIsolated (c : Config) (t : Test) : IO Outcome := do
     cmd := (← IO.appPath).toString
     args := #["--child", t.name]
     -- a launch that the test of the launch sends to the semantics stops a program otherwise (`runSemantics`)
-    env := #[("NUMLEAN_ALLOW_SEMANTICS", some "1")]
+    -- and the kernels that the JIT compiles are kept apart from those of the user's programs
+    env := #[("NUMLEAN_ALLOW_SEMANTICS", some "1")] ++ match ← IO.getEnv "HOME" with
+      | some h => #[("XDG_CACHE_HOME", some ((h : System.FilePath) / ".cache" / "nativefalse").toString)]
+      | none => #[]
     stdout := .piped, stderr := .piped, stdin := .null }
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
   let err ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
