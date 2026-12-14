@@ -293,10 +293,19 @@ def Outcome.all (os : List (String × Outcome)) : Outcome :=
       let without := (os.filter fun o => (o.2.detail.splitOn "no JIT").length > 1).length
       .holds s!"{os.length} cases{if without == 0 then "" else s!", {without} with no JIT"}"
 
+/-- The variable by which the runner tells a test what `programUpToDate name` said. -/
+def askedVar (name : String) : String := s!"NATIVEFALSE_UP_TO_DATE_{name}"
+
 /-- **Whether a program of this package is what its sources say now** (`lake build --no-build`), or `none` when Lake cannot be asked. An
 old program answers as a new one does. Lake's answer also depends on `LAKE_ARTIFACT_CACHE` (the paths of the objects that were linked), so a
 program is old when it is old with the variable as it is, set and unset. -/
 def programUpToDate (name : String) : IO (Option Bool) := do
+  -- the runner asks once for all its tests, and tells them
+  match ← IO.getEnv (askedVar name) with
+  | some "true" => return some true
+  | some "false" => return some false
+  | some "unknown" => return none
+  | _ => pure ()
   -- `<package>/.lake/build/bin/<program>`
   let some root := ((← IO.appPath).parent >>= (·.parent) >>= (·.parent) >>= (·.parent)) | return none
   for v in [none, some "true", some "false"] do

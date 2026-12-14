@@ -71,7 +71,7 @@ def tests : List Test :=
       "Computes mul on numbers that live on the GPU and reads the result back, against the same operation on the CPU. NumLean's theorems treat the two as identical, and for this operation the standards agree."
       fun _ => binary (fun a b => a * b) (fun a b => a * b),
     { mk here% "div" .claimed (target% NumLean.CLFloat32.div) (theorem% NumLean.CLFloat32.toHost_div)
-      "Computes div on numbers that live on the GPU and reads the result back, against the same operation on the CPU. NumLean's theorems treat the two as identical, and for this operation the standards agree."
+      "Computes div on numbers that live on the GPU and reads the result back, against the same operation on the CPU. NumLean's theorems treat the two as identical. OpenCL allows a device an error of 2.5 units in the last place here; one that rounds correctly says so."
       fun _ => binary (fun a b => a / b) (fun a b => a / b)
       with certified := some "Certified.DeviceDivision" },
     mk here% "neg" .exactCore (target% NumLean.CLFloat32.neg) (theorem% NumLean.CLFloat32.toHost_neg)
@@ -81,7 +81,7 @@ def tests : List Test :=
       "Computes abs on numbers that live on the GPU and reads the result back, against the same operation on the CPU. NumLean's theorems treat the two as identical, and for this operation the standards agree."
       fun _ => unary (CLFloat32.abs) (Float32.abs),
     mk here% "sqrt" .claimed (target% NumLean.CLFloat32.sqrt) (theorem% NumLean.CLFloat32.toHost_sqrt)
-      "Computes sqrt on numbers that live on the GPU and reads the result back, against the same operation on the CPU. NumLean's theorems treat the two as identical, and for this operation the standards agree."
+      "Computes sqrt on numbers that live on the GPU and reads the result back, against the same operation on the CPU. NumLean's theorems treat the two as identical. OpenCL allows a device an error of 3 units in the last place here; one that rounds correctly says so."
       fun _ => unary (CLFloat32.sqrt) (Float32.sqrt),
     ] ++
   fns.map (fun (name, f, g, thm) =>

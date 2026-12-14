@@ -58,7 +58,7 @@ def runChild (t : Test) : IO UInt32 := do
   return 0
 
 /-- One test in a process of its own. -/
-def runIsolated (c : Config) (t : Test) : IO Outcome := do
+def runIsolated (c : Config) (t : Test) (env : Array (String × Option String) := #[]) : IO Outcome := do
   let cache ← do
     match ← IO.getEnv "HOME" with
     | none => pure none
@@ -73,7 +73,7 @@ def runIsolated (c : Config) (t : Test) : IO Outcome := do
     args := #["--child", t.name]
     -- a launch that the test of the launch sends to the semantics stops a program otherwise (`runSemantics`)
     -- and the kernels that the JIT compiles are kept apart from those of the user's programs
-    env := #[("NUMLEAN_ALLOW_SEMANTICS", some "1")] ++ (cache.map fun d => ("XDG_CACHE_HOME", some d)).toArray
+    env := #[("NUMLEAN_ALLOW_SEMANTICS", some "1")] ++ (cache.map fun d => ("XDG_CACHE_HOME", some d)).toArray ++ env
     stdout := .piped, stderr := .piped, stdin := .null }
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
   let err ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
@@ -147,12 +147,17 @@ def main (args : List String) : IO UInt32 := do
   IO.println "\n\"native ⊢ False\": compiled code contradicts a theorem of the library, with nothing assumed, so a proof by\nnative_decide over it can prove False (certified: a module of Certified/ does). \"differs\": the compiled code\ndisagrees with its specification where nobody promised agreement, or under an assumption the test does not prove.\nLean's kernel and proofs that do not trust compiled code are not affected."
   let mut results : Array (Test × Outcome) := #[]
   let mut lastGroup := ""
+  -- asked once: every question to Lake takes seconds
+  let asked ← if tests.any (·.name.startsWith "config/veclib/") then do
+      let a := match ← programUpToDate "nativefalse-veclib" with | some b => toString b | none => "unknown"
+      pure #[(askedVar "nativefalse-veclib", some a)]
+    else pure #[]
   for t in tests do
     let group := s!"target {t.target.name}, refutes {t.breaks.map toString |>.getD "(nothing: not a theorem)"}"
     if group != lastGroup then
       IO.println s!"\n{group}"
       lastGroup := group
-    let o ← runIsolated c t
+    let o ← runIsolated c t asked
     let detail := (o.detail.splitOn "\n").headD ""
     let label := if o matches .refuted _ then refutedLabel t.layer t.assumes else o.tag
     let cert := match t.certified, o with

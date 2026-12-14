@@ -131,8 +131,10 @@ def veclib (name : String) : IO Outcome := do
   unless ← exe.pathExists do return .skipped "lake build nativefalse-veclib first (it links glibc's libmvec)"
   let fresh ← programUpToDate "nativefalse-veclib"
   if fresh == some false then return .error "nativefalse-veclib is older than its sources: lake build nativefalse-veclib"
+  let unasked := if fresh.isNone then "; Lake was not asked whether the program is old" else ""
   let note : Outcome → Outcome
-    | .holds d => .holds (if fresh.isNone then d ++ "; Lake was not asked whether the program is old" else d)
+    | .holds d => .holds (d ++ unasked)
+    | .refuted d => .refuted (d ++ unasked)
     | o => o
   let out ← IO.Process.output { cmd := exe.toString, args := #[name] }
   match (out.stdout.splitOn "\n").find? (·.startsWith outcomeMarker) with

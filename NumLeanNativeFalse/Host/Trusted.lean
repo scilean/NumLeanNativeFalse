@@ -12,7 +12,7 @@ below), on values that a test with ordinary numbers does not see: NaN, infinitie
 * `trusted/rounding`, `trusted/fma`, `trusted/literals`: the scalars;
 * `trusted/adaptive-float`: the loops of `AdaptiveFloat`;
 * `trusted/strided-loops`: the generic loops of a tensor algebra, along strides, offsets, transposed and broadcast axes, empty axes;
-* `trusted/view-extract`, `trusted/read-block`, `trusted/small-tensor`, `trusted/real-inner`: reads and writes of blocks;
+* `trusted/view-extract`, `trusted/blocks`, `trusted/real-inner`: reads and writes of blocks;
 * `trusted/floor-in`, `trusted/is-inf`: the library primitives with a precondition, and `isInf`;
 * `trusted/semantics-stop`: a launch without compiled code stops the program;
 * `trusted/pool`: concurrent launches, each with a team of threads, give the bits of a serial run.
