@@ -67,8 +67,8 @@ revisions of all packages, the variables of NumLean).
 `python3 scripts/site.py` writes `_site/index.html`, one page from `results/*.json` and `inventory.json`: the runs
 as a table to search, filter and tick, the tests against the ticked runs side by side and against all runs shown
 as a share, each test with its description, its links to the code, and its proof of `False` when there is one.
-The workflow `.github/workflows/site.yml` rebuilds and publishes it with GitHub Pages on every push to `main`
-that changes a result.
+The website <https://scilean.github.io/nativefalse/> builds it from `main` every night, so a merged result appears
+there by itself. The workflow `.github/workflows/site.yml` only checks that the page can be built.
 ## What is trusted now
 
 NumLean writes down what it trusts in its `docs/TRUSTED.md`. The groups of that file that are run-time code have tests here (the

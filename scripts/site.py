@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The overview of the runs: one self-contained HTML page from results/*.json and inventory.json.
 
-    python3 scripts/site.py                 writes _site/index.html (a whole document, for GitHub Pages)
+    python3 scripts/site.py                 writes _site/index.html (a whole document)
     python3 scripts/site.py --body FILE     writes only the page content (no <html>, <head>, <body>)
 
-No dependencies. The page holds its data; it loads nothing but two fonts.
+No dependencies. The page holds its data and loads nothing.
 """
 import glob
 import json
@@ -139,78 +139,87 @@ def load():
             "results_url": f"{REPOS['NumLeanNativeFalse'][0]}/blob/main/results/"}
 
 
-PAGE = r"""<title>NumLeanNativeFalse</title>
+PAGE = r"""<title>Native soundness</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<!-- scilean.github.io publishes this page at /nativefalse/. It takes the main element, the styles and the script,
+     and adds its own header, footer, fonts and colours (scripts/frame_page.py there). What is marked
+     data-standalone is a copy of its colours, for looking at the page in this repository. -->
+<style data-standalone>
+:root {
+  --bg: #fcfcfd; --band: #f4f6fa; --surface: #ffffff; --line: #e2e6ee; --fg: #172033; --muted: #5a6377; --accent: #2251b8;
+  --shadow: 0 1px 2px rgba(23,32,51,.06), 0 12px 32px -12px rgba(23,32,51,.18);
+  --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --sans: "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Source Code Pro", ui-monospace, Menlo, Consolas, monospace;
+}
+[data-theme="dark"] {
+  --bg: #0f1420; --band: #131a28; --surface: #161d2c; --line: #263049; --fg: #e5e9f1; --muted: #9aa3b6; --accent: #86a8ff;
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 16px 36px -14px rgba(0,0,0,.6);
+  color-scheme: dark }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.6 var(--sans); }
+main { max-width: 74rem; margin: 0 auto; padding: 0 1.5rem; }
+h1, h2 { font-family: var(--serif); font-weight: 600; letter-spacing: -0.01em; line-height: 1.15; }
+.page-head { padding-top: 4rem; }
+.page-head h1 { font-size: clamp(2.4rem, 5vw, 3.4rem); margin: 0 0 .5rem; }
+#themeBtn { position: absolute; top: 1rem; right: 1.5rem; }
+</style>
 <style>
 /* Layout: a lab register. Pick machines in the upper table, read the tests against them in the lower one;
-   a row is a test, a column a machine, a cell the verdict. Everything else is detail on demand. */
+   a row is a test, a column a machine, a cell the verdict. Everything else is detail on demand.
+   The colours that are not set here are the variables of scilean.github.io (assets/site.css). */
 :root {
-  --bg: #f6f6f9; --surface: #ffffff; --sunk: #eeeef3; --line: #dcdce6; --fg: #1b1b26; --dim: #5d5d70;
-  --accent: #3a3fa8;
   --holds: #1f7a5c; --holds-bg: #e3f3ec;
   --false: #b3261e; --false-bg: #fbe6e3;
   --wait: #8a5a00; --wait-bg: #fbefd2;
-  --skip: #6b6b7c; --skip-bg: #ececf1;
-  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --skip: #5a6377; --skip-bg: #f0f2f7;
 }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  --bg: #14141b; --surface: #1c1c26; --sunk: #232330; --line: #33334a; --fg: #e8e8f0; --dim: #a0a0b6;
-  --accent: #a3a8ff;
+[data-theme="dark"] {
   --holds: #6fd3ae; --holds-bg: #17352c;
   --false: #ff9a8f; --false-bg: #45201d;
   --wait: #f0c56a; --wait-bg: #3d3016;
-  --skip: #a0a0b6; --skip-bg: #2a2a38;
-  color-scheme: dark } }
-:root[data-theme="dark"] {
-  --bg: #14141b; --surface: #1c1c26; --sunk: #232330; --line: #33334a; --fg: #e8e8f0; --dim: #a0a0b6;
-  --accent: #a3a8ff;
-  --holds: #6fd3ae; --holds-bg: #17352c;
-  --false: #ff9a8f; --false-bg: #45201d;
-  --wait: #f0c56a; --wait-bg: #3d3016;
-  --skip: #a0a0b6; --skip-bg: #2a2a38;
-  color-scheme: dark }
-body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; line-height: 1.5; }
-.wrap { max-width: 1240px; margin: 0 auto; padding-block: 2rem 4rem;
-  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
-  display: flex; flex-direction: column; gap: 2.2rem; }
-h1 { font-family: var(--mono); font-weight: 600; font-size: 1.6rem; letter-spacing: -0.02em; margin: 0; }
-h1 .turn { color: var(--false); }
-h2 { font-size: 0.78rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); margin: 0 0 0.7rem; }
-p { margin: 0; }
-a { color: var(--accent); }
-.lede { max-width: 62ch; color: var(--dim); margin-top: 0.4rem; }
+  --skip: #9aa3b6; --skip-bg: #222b3f;
+}
+main, main.wrap { padding-bottom: 5rem; }
+main h2 { font-size: clamp(1.6rem, 2.8vw, 2rem); margin: 0 0 0.9rem; }
+main p { margin: 0; }
+main a { color: var(--accent); }
+.page-head { padding-bottom: 0; }
+.page-head .lede { max-width: 46rem; color: var(--muted); font-size: 1.05rem; margin: 0 0 0.7rem; }
+.page-head .lede:first-of-type { font-size: 1.15rem; }
+.page-head .lede b { color: var(--fg); }
+main section { padding: 3.5rem 0 0; }
 .mono, code { font-family: var(--mono); font-size: 0.92em; }
-.facts { display: flex; flex-wrap: wrap; gap: 0.3rem 1.8rem; margin-top: 0.9rem; font-variant-numeric: tabular-nums; }
-.facts b { font-family: var(--mono); font-weight: 600; font-size: 1.2rem; margin-right: 0.35rem; }
-.facts span { color: var(--dim); }
+.facts { display: flex; flex-wrap: wrap; gap: 0.3rem 1.8rem; margin-top: 1.4rem; font-variant-numeric: tabular-nums; }
+.facts b { font-weight: 600; font-size: 1.35rem; margin-right: 0.35rem; }
+.facts span { color: var(--muted); }
 
-.controls { display: flex; flex-wrap: wrap; gap: 0.5rem 0.9rem; align-items: center; margin-bottom: 0.7rem; font-size: 0.86rem; }
-.controls input[type="search"], .controls select { font: inherit; font-size: 0.84rem; padding: 0.28rem 0.5rem; border: 1px solid var(--line);
-  border-radius: 3px; background: var(--surface); color: var(--fg); max-width: 100%; }
+.controls { display: flex; flex-wrap: wrap; gap: 0.5rem 0.9rem; align-items: center; margin-bottom: 0.7rem; font-size: 0.95rem; }
+.controls input[type="search"], .controls select { font: inherit; font-size: 0.95rem; padding: 0.35rem 0.65rem; border: 1px solid var(--line);
+  border-radius: .4rem; background: var(--surface); color: var(--fg); max-width: 100%; }
 .controls input[type="search"] { width: 15rem; }
 .controls select { max-width: 13rem; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
-.chip, .btn { font: inherit; font-size: 0.82rem; cursor: pointer; padding: 0.24rem 0.6rem; border-radius: 3px;
-  border: 1px solid var(--line); background: var(--surface); color: var(--dim); }
+.chip, .btn { font: inherit; font-size: 0.95rem; cursor: pointer; padding: 0.35rem 0.65rem; border-radius: .4rem;
+  border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
 .chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .btn { color: var(--fg); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 label.check { display: inline-flex; gap: 0.4rem; align-items: center; cursor: pointer; }
-.note { color: var(--dim); font-size: 0.84rem; }
+.note { color: var(--muted); font-size: 0.92rem; }
 
-.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
-.scroll.tall { max-height: 23rem; overflow-y: auto; }
-table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
-th, td { text-align: left; padding: 0.36rem 0.7rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
-thead th { font-weight: 600; font-size: 0.78rem; color: var(--dim); background: var(--surface); position: sticky; top: 0; z-index: 2; white-space: nowrap; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: .6rem; background: var(--surface); box-shadow: var(--shadow); }
+.scroll.tall { max-height: 27rem; overflow-y: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+thead th { font-weight: 600; font-size: 0.86rem; color: var(--muted); background: var(--surface); position: sticky; top: 0; z-index: 2; white-space: nowrap; }
 thead th button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 tbody tr:last-child td { border-bottom: 0; }
 #runs td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#runs td:nth-child(4) { white-space: normal; min-width: 9rem; }
 #runs td.dev { font-weight: 600; white-space: normal; min-width: 11rem; }
-#runs td.dev small, #runs td small { display: block; font-weight: 400; color: var(--dim); }
-#runs tr.on td { background: var(--sunk); }
+#runs td.dev small, #runs td small { display: block; font-weight: 400; color: var(--muted); }
+#runs tr.on td { background: var(--band); }
 #runs td.m { font-family: var(--mono); font-size: 0.78rem; }
 .tally { display: inline-flex; gap: 0.25rem; }
 
@@ -223,12 +232,12 @@ tbody tr:last-child td { border-bottom: 0; }
 .pill.skipped, .pill.none { color: var(--skip); background: var(--skip-bg); }
 
 #matrix thead th { vertical-align: bottom; white-space: normal; min-width: 7rem; max-width: 12rem; overflow-wrap: anywhere; color: var(--fg); }
-#matrix thead th small { display: block; font-weight: 400; color: var(--dim); }
+#matrix thead th small { display: block; font-weight: 400; color: var(--muted); }
 #matrix th.name, #matrix td.name { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 13rem; }
 #matrix thead th.name { z-index: 3; }
 #matrix td.name button { font-family: var(--mono); font-size: 0.8rem; background: none; border: 0; padding: 0; cursor: pointer; color: var(--fg); text-align: left; }
-#matrix td.name .lay { color: var(--dim); margin-right: 0.5rem; font-size: 0.72rem; font-family: var(--mono); }
-#matrix tr.group td { background: var(--sunk); font-size: 0.8rem; color: var(--dim); }
+#matrix td.name .lay { color: var(--muted); margin-right: 0.5rem; font-size: 0.72rem; font-family: var(--mono); }
+#matrix tr.group td { background: var(--band); font-size: 0.8rem; color: var(--muted); }
 #matrix tr.group td b { font-family: var(--mono); font-weight: 600; color: var(--fg); }
 #matrix td.cell button { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 #matrix tr.sel td.name button { color: var(--accent); font-weight: 600; }
@@ -237,50 +246,55 @@ tbody tr:last-child td { border-bottom: 0; }
 .bar i { display: block; height: 100%; border-radius: 2px; min-width: 2px; }
 .bar .holds { background: var(--holds); } .bar .refuted { background: var(--false); }
 .bar .other { background: var(--wait); } .bar .none { background: var(--line); }
-.dist span { font-family: var(--mono); font-size: 0.76rem; color: var(--dim); }
+.dist span { font-family: var(--mono); font-size: 0.76rem; color: var(--muted); }
 
 #tip { position: fixed; z-index: 20; max-width: 26rem; background: var(--fg); color: var(--bg); border-radius: 5px;
   padding: 0.6rem 0.75rem; font-size: 0.82rem; line-height: 1.45; pointer-events: none; box-shadow: 0 6px 22px rgba(0,0,0,0.25); }
 #tip b { display: block; font-family: var(--mono); font-weight: 600; margin-bottom: 0.25rem; }
 #tip em { display: block; font-style: normal; opacity: 0.75; margin-top: 0.35rem; }
 
-.detail { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 1rem 1.1rem; margin-top: 0.9rem;
+.detail { background: var(--surface); border: 1px solid var(--line); border-radius: .6rem; box-shadow: var(--shadow); padding: 1rem 1.1rem; margin-top: 0.9rem;
   display: flex; flex-direction: column; gap: 0.7rem; }
+.detail[hidden] { display: none; }
 .detail .head { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; align-items: baseline; }
 .detail .head .mono { font-weight: 600; font-size: 1rem; }
 .detail .doc { max-width: 75ch; }
-.detail dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; font-size: 0.86rem; }
-.detail dt { color: var(--dim); }
+.detail dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; font-size: 0.95rem; }
+.detail dt { color: var(--muted); }
 .detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .detail dd a, .detail dd span.mono { font-family: var(--mono); font-size: 0.82rem; }
-.detail pre { margin: 0; background: var(--sunk); border-radius: 4px; padding: 0.7rem 0.8rem; font-family: var(--mono); font-size: 0.78rem;
+.detail pre { margin: 0; background: var(--band); border-radius: 4px; padding: 0.7rem 0.8rem; font-family: var(--mono); font-size: 0.78rem;
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow-y: auto; }
-.detail .across { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; }
+.detail .across { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.95rem; }
 .detail .across div { display: flex; gap: 0.6rem; align-items: baseline; }
-.detail .across span.who { color: var(--dim); min-width: 0; overflow-wrap: anywhere; }
+.detail .across span.who { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
 
 #gaps td.claim { min-width: 16rem; max-width: 34rem; }
 #gaps td.claim button { font: inherit; font-weight: 600; background: none; border: 0; padding: 0; cursor: pointer; color: var(--fg); text-align: left; }
-#gaps td.claim small { display: block; color: var(--dim); font-weight: 400; }
-#gaps tr.on td { background: var(--sunk); }
-.kind { font-family: var(--mono); font-size: 0.74rem; color: var(--dim); white-space: nowrap; }
+#gaps td.claim small { display: block; color: var(--muted); font-weight: 400; }
+#gaps tr.on td { background: var(--band); }
+.kind { font-family: var(--mono); font-size: 0.76rem; color: var(--muted); }
 .decls { display: flex; flex-direction: column; gap: 0.2rem; }
 .decls div { overflow-wrap: anywhere; }
-.decls small { color: var(--dim); }
+.decls small { color: var(--muted); }
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 2.2rem; }
+.two { padding-top: 3.5rem; }
 .two > * { min-width: 0; }
-.legend { display: flex; flex-direction: column; gap: 0.6rem; font-size: 0.86rem; }
+main .two section { padding: 0; }
+.legend { display: flex; flex-direction: column; gap: 0.6rem; font-size: 0.95rem; }
 .legend b { font-family: var(--mono); font-weight: 600; }
-.legend span { color: var(--dim); display: block; }
+.legend span { color: var(--muted); display: block; }
 #inv td, #inv th { font-variant-numeric: tabular-nums; }
 #inv td.n { text-align: right; font-family: var(--mono); font-size: 0.8rem; }
-footer { color: var(--dim); font-size: 0.85rem; max-width: 72ch; }
-footer code { color: var(--fg); }
+main .add { color: var(--muted); font-size: 0.95rem; max-width: 46rem; margin-top: 3rem; }
+.add code { color: var(--fg); }
 </style>
 
-<div class="wrap">
-  <header>
-    <h1>NumLean<span class="turn">NativeFalse</span></h1>
+<button id="themeBtn" type="button" onclick="const d = document.documentElement.dataset; d.theme = d.theme === 'dark' ? 'light' : 'dark'">Light / dark</button>
+
+<main>
+  <div class="page-head">
+    <h1>Native soundness</h1>
     <p class="lede">Where the compiled code of NumLean and NumLeanOpenCL differs from what their theorems say, machine by machine.
       A row is a test, a column is a machine.</p>
     <p class="lede"><b>Lean's kernel is not affected.</b> A <span class="pill refuted">native ⊢ False</span> means that compiled code
@@ -290,7 +304,7 @@ footer code { color: var(--fg); }
       is a disagreement where nobody promised agreement, or under an assumption the test does not prove. Proofs checked by
       the kernel alone stand.</p>
     <div class="facts" id="facts"></div>
-  </header>
+  </div>
 
   <section>
     <h2>Runs</h2>
@@ -347,14 +361,14 @@ footer code { color: var(--fg); }
     </section>
   </div>
 
-  <footer>
-    Add your machine: run <code>lake exe nativefalse</code> and open a pull request with the file it writes under
+  <p class="add">
+    Add your machine to <a href="https://github.com/scilean/NumLeanNativeFalse">NumLeanNativeFalse</a>: run <code>lake exe nativefalse</code> and open a pull request with the file it writes under
     <code>results/</code>. A value is compared by its <code>toBits</code>, which in core Lean is one NaN for every NaN.
     A refutation found by the runner is of the compiled program; <code>native_decide</code> runs the interpreter, so only a
     module of <code>Certified/</code> that builds is the proof.
-  </footer>
-</div>
-<div id="tip" hidden></div>
+  </p>
+  <div id="tip" hidden></div>
+</main>
 
 <script>
 const DATA = /*DATA*/;
@@ -654,7 +668,7 @@ def main():
     else:
         out = os.path.join(ROOT, "_site", "index.html")
         text = ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
-                '<meta name="viewport" content="width=device-width, initial-scale=1">\n</head>\n<body style="margin:0">\n'
+                '<meta name="viewport" content="width=device-width, initial-scale=1">\n</head>\n<body>\n'
                 + body + "</body>\n</html>\n")
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w") as f:

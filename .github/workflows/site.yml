@@ -1,29 +1,17 @@
-# The overview of the runs, rebuilt from results/*.json on every push to main and published with GitHub Pages
-# (repository settings: Pages, source "GitHub Actions").
+# Checks that the overview of the runs can be built from results/*.json. scilean.github.io publishes it: it
+# builds the page from `main` every night.
 name: site
 on:
   push:
     branches: [main]
-    paths: ["results/**", "scripts/site.py", ".github/workflows/site.yml"]
+    paths: ["results/**", "inventory.json", "scripts/site.py", ".github/workflows/site.yml"]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
-concurrency:
-  group: pages
-  cancel-in-progress: true
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/site.py
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-      - id: deployment
-        uses: actions/deploy-pages@v4
