@@ -186,7 +186,7 @@ def tests : List Test := [
     mk here% name .plumbing Gaps.deviceFn s!"{name} in a kernel on the device against its semantics at the device \
       scalars, whose functions are logically the host's (CLFloat32.toHost_exp, …) and run on the host: the device's \
       built-in may give another last bit (documented by NumLeanOpenCL since rc2: scalarFnOnDevice)."
-      fun _ => bothSem k h hp) ++
+      (fun _ => bothSem k h hp) (if name == "exp" then some "Certified.DeviceFunction" else none)) ++
   [mk here% "fn-device-mode" .plumbing Gaps.deviceFn "The same kernels in a process with \
     NUMLEAN_OPENCL_SCALAR_FN=device, where the semantics calls the device's scalar kernels: one function in two \
     contexts (sin + cos may be merged into one sincos), so the bits must agree." fun _ =>

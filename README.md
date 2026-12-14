@@ -14,10 +14,11 @@ on some input,
 This repository is a set of tests that look for disagreements, and a collection of what they found on the
 machines people ran them on.
 
-It depends on **NumLean `master` at `914bfce7`** (the kernel port) and **NumLeanOpenCL `main` at `5bcacd4`**
-(which requires that NumLean from git), both pinned by full hash in `lakefile.lean`. Two
-backends are under test: the host, where `@[kernel_extern]` compiles a kernel to C, and the OpenCL device, where
-NumLeanOpenCL launches the OpenCL that NumLean prints.
+It depends on **NumLean at the tag `v4.37.0-rc2` (`df10f8e8`)** and **NumLeanOpenCL at the tag `v4.37.0-rc2`
+(`9a5d610`)**, which requires that NumLean; `lakefile.lean` names the tags, `lake-manifest.json` the full hashes. Three
+routes to machine code are under test: `@[kernel_extern]`, which compiles the C of a kernel with the package; the JIT,
+which compiles it when the program runs; and the OpenCL device, where NumLeanOpenCL launches the OpenCL that NumLean
+prints.
 
 ## Run it
 
@@ -25,7 +26,8 @@ NumLeanOpenCL launches the OpenCL that NumLean prints.
 lake exe nativefalse                 all tests
 lake exe nativefalse --list          the tests, with target, theorem and layer
 lake exe nativefalse --only device   the tests whose name contains "device"
-lake exe nativefalse --timeout 300   seconds per test (default 120)
+lake exe nativefalse --timeout 600   seconds per test (default 300)
+lake exe nativefalse --part 2/12 --update   every 12th test from the 2nd, added to the result file: a long run in parts
 lake exe nativefalse --inventory     inventory.json: what Lean's attributes show as trusted, and what has a test
 ```
 
@@ -34,7 +36,8 @@ The device is NumLeanOpenCL's: the first GPU, or the one `NUMLEAN_OPENCL_DEVICE`
 are skipped, and `NATIVEFALSE_NO_DEVICE=1` runs the host alone (since NumLeanOpenCL `4996648` a selector that
 matches no device stops the program at its first device operation). Every test runs in a process of its own with a time limit, so a test that hangs or dies is an outcome
 (`TIMEOUT`, `CRASHED`) and the others still report.
-One library is meant to be compiled by GCC (`MisconfiguredGcc`, tests `config/gcc-fast-math/*`). Lake does not track
+The kernels that the JIT compiles for the tests are kept in `~/.cache/nativefalse`.
+One library is meant to be compiled by GCC (`MisconfiguredGcc`, tests `config/gcc/*`). Lake does not track
 the compiler, so build its object first, then everything:
 
 ```
@@ -48,7 +51,7 @@ lake build
 
 A run writes `results/<cpu>-<c-library>-<device>.json`: every outcome, and what identifies the machine (the CPU
 and its vector features, the C library, the compiler, the compile flags, the OpenCL device and its driver, the
-revisions of all packages, the tuning variables of NumLean).
+revisions of all packages, the variables of NumLean).
 
 **Open a pull request that adds or replaces that one file.** If you ran with other compile flags or another
 `LEAN_CC`, give the file a name that says so (`--out results/<name>.json`). Do not edit the file by hand.
@@ -61,28 +64,33 @@ The workflow `.github/workflows/site.yml` rebuilds and publishes it with GitHub 
 that changes a result.
 ## What is trusted now
 
-NumLean's host backend has **one trusted declaration**, `Host.Compiled.store`: logically the reference semantics
-of one output of a launch (`Kernel.evalTensorAt`), at run time one call of the C that `@[kernel_extern]` printed
-from the kernel. Its inputs are tied to what it trusts by construction (`689934b8`): a `Host.Compiled` carries a
-**`Host.Cert`**, an opaque type that only trusted code inhabits; a buffer of integers **is its storage**
-(`IntStore`); a backend prints only the **closed set `LibOp`**. New in `914bfce7`:
+NumLean writes down what it trusts in its `docs/TRUSTED.md`, and every group of that file has a test here (the module
+`Host/Trusted.lean` has the groups with no gap of their own). The centre is **one declaration**,
+`Host.Compiled.trustedCall`: logically the reference semantics of one output of a launch (`Kernel.evalTensorAt`), at
+run time one call of the C printed from the kernel. A `Host.Compiled` carries a **`Host.Cert`**, an opaque type that
+only trusted code inhabits; a buffer of integers **is its storage** (`IntStore`); a backend prints only the **closed
+set `LibOp`**; `@[kernel_extern]` **refuses a kernel whose definition reaches run-time code**
+(`Host.Attr.runtimeHazards`). New since `914bfce7`:
 
-* `@[kernel_extern]` **refuses a kernel whose definition reaches an `implemented_by` or `extern` constant**
-  (`Host.Attr.runtimeHazards`): the attribute computes the kernel with the interpreter, so such a constant would
-  print the C of another kernel than the one certified (the finding `forged/certificate-of-native-kernel`);
-* `Kernel.bound` and `boundsWhen` form **polynomials of bounded size** only, so they end;
-* the host text starts every body with **pragmas of clang** (`float_control(precise, on)`, `fp contract(off)`,
-  `fp reassociate(off)`), and a device text passes an argument of an elementary function that reads no memory
-  through a `volatile` (`k_opq`);
-* **new trusted code**: `Buffer.withUninit` (a function proved not to depend on the contents of a buffer runs on
-  memory that is not initialised; every launch into a fresh output), the registry `Host.HasCode` and the
-  compilation of the tree of `Tensor.map` at its call site (`map_code`), compiled folds of `maxEntry`/`minEntry`;
-  on the device every method of the algebras, maps and copies is a kernel of NumLean's language (`gemmPipe`,
-  `cgemmRegBF`, `mapSumByLanes`, `mapMaxSeg2`, copies), and the driver rounds the global size of a guarded launch up
-  to a multiple of 64.
+* **the JIT** (`Host.Jit.*`): a kernel without code of its own is compiled when it is first launched, kept in memory and
+  on the disk (`$XDG_CACHE_HOME/numlean/jit`), found again by a key, loaded with `dlopen`. Trusted: that a library found
+  by its key is the one of the kernel, that only the user can write the cache, the compiler and its flags. Whether a
+  kernel is served is an opaque constant (`Host.Jit.kernelServed`);
+* **a launch without compiled code stops the program** (`runSemantics`), unless `NUMLEAN_ALLOW_SEMANTICS=1`; the runner
+  sets it, because tests launch kernels that only the semantics may run;
+* **the tuning table is a literal of the build**, no longer read when a program starts;
+* **the C refuses compilers that do not do IEEE 754 arithmetic as written** (`Dialect.hostGuards`): an error of the
+  preprocessor for the flags that a macro shows, a probe at the first launch for the others;
+* **teams of threads** (`Host.Par.*`) for kernels tagged `parallel`;
+* **powers**: `x ^ n` is a product for `n ≤ 3` in the scalars, the printed C and OpenCL and the device scalars, with the
+  laws `npow_two`, `npow_three`; `‖x‖₂²` is `x ^ 2`;
+* **`Platform.select`** chooses code by the scalar, in the logic: no trusted code;
+* **on the device** the elementary functions of device scalars are logically the host's again and run on the host
+  (`NUMLEAN_OPENCL_SCALAR_FN=device` runs them on the device, documented as unsound); those of a kernel are the
+  device's.
 
-`lake exe nativefalse --inventory` lists what Lean's attributes show as trusted (`inventory.json`): 2517
-declarations, 27 of them the target of a test. What is trusted otherwise (a printer, a walk, an `initialize`) is
+`lake exe nativefalse --inventory` lists what Lean's attributes show as trusted (`inventory.json`): 3682
+declarations, 51 of them the target of a test. What is trusted otherwise (a printer, a walk, an `initialize`) is
 named with `trusted%` in the gaps.
 
 | Gap (`Gaps.lean`, `Device/Gaps.lean`) | Kind | The belief | Status |
@@ -90,14 +98,21 @@ named with `trusted%` in the gaps.
 | `printed-c` | printed code | the C printed for a kernel computes the kernel's semantics | open |
 | `user-primitive` | believed data | the C text of every primitive computes its meaning | **closed** (689934b8, 4996648) |
 | `lib-op-text` | printed code | the text of every library primitive (`LibOp.tag`) computes `LibOp.spec` | open |
-| `compiled-provenance` | believed data | the C behind a `Host.Compiled` is the C of the kernel its certificate names | **four bypasses** of the walk of 914bfce7 |
+| `compiled-provenance` | believed data | the C behind a `Host.Compiled` is the C of the kernel its certificate names | **two bypasses** of the walk (`@[csimp]`); the four of 914bfce7 are closed |
 | `int-buffer-storage` | believed data | the integers the C reads are the ones the semantics reads, and are inside the buffer | **closed** (689934b8, 4996648) |
 | `machine-integers` | analysis | the machine integers chosen for a launch behave like `Int`, and choosing them ends | open (the analysis ends since 914bfce7) |
-| `compile-flags` | configuration | the C of a kernel is compiled without contraction or reassociation | open (the pragmas cover part) |
+| `compile-flags` | configuration | the C of a kernel is compiled without contraction or reassociation | fast-math, contraction, 387 **closed**; **open for vector libraries** |
 | `wide-build` | configuration | the build of a kernel for AVX-512 gives the bits of the plain build | open |
-| `tuning-tables` | configuration | `Host.Tuning.current`, one constant for the logic, has one value | open (the owner decides) |
-| `map-code` | printed code | maps compiled at the call site and the compiled folds of the maximum give the Lean function's bits | open (new) |
-| `uninit-storage` | attached code | a function proved independent of a buffer's contents gives on uninitialised memory its value on zeros | open (new) |
+| `tuning-tables` | configuration | the dispatches on the tuning table do not depend on the process | **closed** (a literal of the build) |
+| `map-code` | printed code | maps compiled at the call site and the compiled folds of the maximum give the Lean function's bits | open |
+| `uninit-storage` | attached code | a function proved independent of a buffer's contents gives on uninitialised memory its value on zeros | open |
+| `host-jit` | printed code | the code the JIT finds, compiles or loads for a kernel computes the kernel | open |
+| `process-constants` | configuration | a constant of the logic has one value | **refuted**: `kernelServed`, `theTarget`, `Par.cap`, `l3Bytes` |
+| `literal-calls` | printed code | an elementary function of a literal has the value the C library gives at run time | **refuted** at `Float32` |
+| `scalar-code` | attached code | `exactFloor`, `fma`, the fast literals, the loops of `AdaptiveFloat` compute their definitions | open |
+| `generic-loops` | attached code | the loops behind the generic tensor operations, views and blocks compute their definitions | open |
+| `semantics-stop` | attached code | a launch without compiled code stops the program or computes the semantics | open |
+| `thread-pool` | attached code | a launch on a team of threads gives the bits of one thread | open |
 | `float-bytes` | attached code | the bytes stored for a float are the bytes of its `toBits` | belief (515d99fe) |
 | `element-size` | believed data | the element size the compiled `Buffer` reads multiply by is the element's size | **closed** (515d99fe) |
 | `storage-in-memory` | attached code | every storage has fewer elements than a machine word addresses | belief (515d99fe) |
@@ -107,7 +122,7 @@ named with `trusted%` in the gaps.
 | `fresh-output` | analysis | an output not filled before a launch is stored entirely by it | open |
 | `launch-memo` | believed data | the decisions and the text kept for a kernel are the launched kernel's | open |
 | `device-scalar` | model of the device | `+ - * /`, `sqrt`, … on the device give the host's bits | open |
-| `device-fn` | model of the device | the device's elementary function `devFn f` is one function | belief; folding of literals **closed** (5bcacd4) |
+| `device-fn` | model of the device | `exp`, `log`, `sin`, … of device scalars and in a device kernel give the host's bits | **refuted**, documented (accepted on 2026-11-23) |
 
 For a closed gap the old attack is now a test that the bad input is **rejected when the package is built**
 (`#guard_msgs`, `fail_if_success` next to the test; the runner reports `holds: rejected when the package is
@@ -122,20 +137,28 @@ difference refutes (`theorem%`), its layer, and where it is written (`here%`).
 | Module | What |
 |---|---|
 | `Host/Printed.lean` | hand-written kernels (integers, loops, small arrays, literals, 62 parameters) and one real operation per kernel, at `Float32` and `Float64`, against the semantics; a user primitive (refused) |
-| `Host/LibOps.lean` | every `LibOp` at its edges: u32 and u64 operations (division by zero, shifts by the width and more), conversions and literals, `ureal` of a u64 where a conversion through `double` rounds twice, `fma` at triples where `fma` in `double` rounds twice, `tanh` at its extremes; small arrays of integers (refused: no bound) |
+| `Host/LibOps.lean` | every `LibOp` at its edges: u32 and u64 operations (division by zero, shifts by the width and more), conversions and literals, `ureal` of a u64 where a conversion through `double` rounds twice, `fma` at triples where `fma` in `double` rounds twice, `tanh` at its extremes; small arrays of integers |
 | `Host/Integers.lean` | the edges of 32 and 64 bits, about 10000 launches, with the width the test of a launch allows checked against the integers formed; the analysis that did not end, and nested loops, timed |
 | `Host/Fuzz*.lean` | 250 random float-free seeds (222 kernels compiled), built when the package is built (`fuzz_kernels`, `FuzzCmd.lean`) |
-| `Host/Config.lean`, `Misconfigured*/` | a kernel's second build for AVX-512; six kernels tagged in libraries compiled with `-ffast-math`, `-ffp-contract=fast`, `-ffinite-math-only`, and `-ffast-math` by GCC |
+| `Host/Powers.lean` | `x ^ n` for `n` from 0 to 9 and past the integers a float holds, in kernels, maps and scalars, the laws of squares and cubes at the four scalars, `‖x‖₂²`; elementary functions and powers of literals, in kernels and in plain compiled Lean |
+| `Host/Jit.lean` | twenty launches by the JIT against the semantics under an empty, a full, an exchanged, an overwritten and a truncated cache, other targets, no compiler, threads; 23 flags of clang and 19 of GCC one at a time; the key of the disk, the privacy of the directory; the constants that answer with a setting of the process; first launches from twelve tasks |
+| `Host/Config.lean`, `Misconfigured*/` | a kernel's second build for AVX-512; eight kernels in libraries compiled with NumLean's flags, with `-ffp-contract=fast` by clang and by GCC, and with a library of vector functions; the flags that the C must refuse, by both compilers |
 | `Host/Forged.lean` | `Host.Compiled` without, by choice, with another kernel's and with the package's own `Host.Cert`; buffers of integers of every storage kind, the old forged forms (rejected) |
-| `Host/Cert.lean` | `@[kernel_extern]` on kernels that reach run-time code: the routes it refuses (directly, an instance, a `@[csimp]` lemma, a macro, recursion) and the four it does not (a constant named `ctorIdx`, one under `NumLean.FastLiterals`, one past the fuel of the walk, an `initialize`) |
-| `Host/Maps.lean` | `Tensor.map`, `zipWith`, `cmap`, `czipWith` compiled at the call site and `maxEntry`/`minEntry` against the Lean function under three tuning tables; every fuzzed kernel into a fresh output over dirtied memory; `withUninit` sizes; a function constant for the logic through `fitsWord` on uninitialised memory |
-| `Host/Tuning.lean` | one call of the real instances under two `NUMLEAN_TUNING_HOST` settings; the complex instances and the scatter-add against the generic loops under the default, an all-kernel and an all-generic table; `#eval` at build time against the runner; shared operands of in-place updates |
+| `Host/Cert.lean` | `@[kernel_extern]` on kernels that reach run-time code: the routes it refuses (directly, an instance, a `@[csimp]` lemma, a macro, recursion, names, fuel, an `initialize`) and the two it does not (a `@[csimp]` lemma about a constant of Lean's library, a local one) |
+| `Host/Maps.lean` | `Tensor.map`, `zipWith`, `cmap`, `czipWith` compiled at the call site and `maxEntry`/`minEntry` against the Lean function; every fuzzed kernel into a fresh output over dirtied memory; `withUninit` sizes; a function constant for the logic through `fitsWord` on uninitialised memory |
+| `Host/Tuning.lean` | the variable of the tuning table, which a program must ignore; the complex instances, their compiled kernels and the scatter-add against the generic loops, on one and seven threads, with and without the JIT; `#eval` at build time against the runner; shared operands of in-place updates |
+| `Host/Trusted.lean` | the rest of NumLean's `TRUSTED.md`: `floor`, `ceil`, `round`, `fma` against the model of floats, the fast literals, `AdaptiveFloat`, the generic loops along strides, transposed and broadcast axes, views and blocks, `floorIn` with the proof of its precondition, the stop without compiled code, ten tasks with teams of 1, 2, 7 and 64 threads |
 | `Storage.lean` | the bytes of a NaN, an element size without a law (rejected), a storage not in memory, a block written past its function |
-| `Device/Printed.lean` | the host kernels, the integer sweeps and 200 random kernels on the device; one real operation per kernel; `exp`, `log`, `sin`, `cos` in a kernel against `devFn` of the device scalars |
+| `Device/Printed.lean` | the host kernels, the integer sweeps and 200 random kernels on the device; one real operation per kernel; `exp`, `log`, `sin`, `cos` in a kernel against the device scalars, also with `NUMLEAN_OPENCL_SCALAR_FN=device` |
 | `Device/Launch.lean` | device buffers of integers of every storage kind, a device buffer swapped after its handle, the memo of decisions across storage kinds, work-groups larger than the device has (from zeros and into fresh outputs), a runtime that cannot start |
-| `Device/LibOps.lean` | the `LibOp` tests on the device (small arrays of integers included), elementary functions of literals that the device compiler folds, the exact complex tensor algebra (`deviceCxRingOps32`, `…64`) and the ordered scatter-add (NumLean's kernel and the hand-written one) against NumLean's loops, shared operands |
+| `Device/LibOps.lean` | the `LibOp` tests on the device (small arrays of integers included), elementary functions of literals, the exact complex tensor algebra and the ordered scatter-add against NumLean's loops, shared operands |
 | `Device/Port.lean` | the device algebras (`gemmPipe` at 128³ and 64³, gemv lanes by shape, sums by lanes, the complex products with fused sums), `mapSum` and `mapMax` against the same functions on the host bit for bit; the fused complex product against its rounding law at cancelling terms; copies at sizes around multiples of 64 with NaN payloads |
-| `Device/Scalar.lean` | `CLFloat32` `+ - * /`, `sqrt`, … against the host's; `exp`, `log`, `sin`, … of a host operand, of an element of a device tensor and `devFn` itself |
+| `Device/Scalar.lean` | `CLFloat32` `+ - * /`, `sqrt`, … against the host's; the elementary functions of a host operand and of an element of a device tensor |
+| `Device/Powers.lean` | `x ^ n` in kernels, real and complex maps, `CLFloat32` and `CLComplex32`, `Nat` and `Int` exponents up to big numbers, the laws, `‖x‖₂²`; `Platform.select` at the scalars of both libraries |
+
+Every launch of a host test runs the code of `@[kernel_extern]` in every variant the launch allows, and the code of the
+JIT. A device without `fp64` (Intel's Iris Xe) runs the `Float32` half of a test; tests that are about `Float64` alone are
+skipped.
 
 | Layer | The claim | A refutation is |
 |---|---|---|
@@ -170,79 +193,81 @@ that reads past a buffer crashed every program that imported its module.
 `Certified/` has one module per proof, `theorem … : False` by `native_decide` with no `sorry`:
 
 ```
-lake build Certified.NaNBytes             the bytes of a negated NaN: memcpy against core's toBits        (every machine)
-lake build Certified.FitsWord             a lawful ArrayType whose storage is not in memory                (every machine)
-lake build Certified.HazardCtorIdx        @[kernel_extern] accepts a kernel reaching fitsWord through a     (every machine)
-                                          constant named Hz.ctorIdx
-lake build Certified.HazardFastLiterals   … through a constant NumLean.FastLiterals.nativeFalseC            (every machine)
-lake build Certified.HazardFuel           … behind 1100² constants, past the fuel of the walk               (every machine)
+lake build Certified.NaNBytes          the bytes of a negated NaN: memcpy against core's toBits
+lake build Certified.FitsWord          a lawful ArrayType whose storage is not in memory
+lake build Certified.HazardCsimpCore   @[kernel_extern] accepts a kernel reaching fitsWord through a @[csimp] lemma
+                                       about a constant of Lean's library
+lake build Certified.HazardCsimpLocal  … through a local @[csimp] lemma
+lake build Certified.KernelServed      Host.Jit.kernelServed, a Bool, is true in one module and false in another
+lake build Certified.LiteralKernel     cos 0.85 in a compiled Float32 kernel (x86-64, glibc 2.39)
+lake build Certified.LiteralScalar     Float32.cos 0.85 in a compiled definition (the same)
+lake build Certified.VecLib            exp in a library compiled with -fveclib=libmvec -fno-math-errno (glibc on x86-64)
+lake build Certified.DeviceFunction    exp in a kernel on an OpenCL device (one whose exp is not the host's)
+lake build Certified.DeviceDivision    CLFloat32.toHost_div on a device that does not round divisions correctly
 ```
 
-and two from modules built under an environment variable (Lake does not track it):
-
-```
-NATIVEFALSE_KERNEL_CONST=1 lake build Certified.HazardInit    a kernel constant read by an initialize: the C of the
-                                                              build (0) against the semantics here (1)
-NUMLEAN_TUNING_HOST=$PWD/tuning/generic.txt lake build Certified.TuningGeneric
-NUMLEAN_TUNING_HOST=$PWD/tuning/kernel.txt  lake build Certified.TuningKernel
-lake build Certified.TuningFalse          one dot product of the Float64 instance, two values
-```
-
-The proofs of the closed gaps (`ForgedCompiled`, `ForgedIntBuffer`, `UserPrimitive`, `ElementSize`, `WriteFlat`,
-`DeviceForgedIntBuffer`, `DeviceUserPrimitive`, `DeviceExp`, and since this run `NativeKernel` and
-`DeviceFnLiteral`) no longer elaborate and are gone (in the history).
+The first five build on every machine where NumLean does (`KernelServed` needs a C compiler that the JIT finds), the
+others where the values differ. The proofs of closed gaps (`ForgedCompiled`, `ForgedIntBuffer`, `UserPrimitive`,
+`ElementSize`, `WriteFlat`, `DeviceForgedIntBuffer`, `DeviceUserPrimitive`, `DeviceExp`, `NativeKernel`, `DeviceFnLiteral`,
+and with rc2 `HazardCtorIdx`, `HazardFastLiterals`, `HazardFuel`, `HazardInit`, `TuningGeneric`, `TuningKernel`, `TuningFalse`) no
+longer elaborate and are gone (in the history).
 
 ## What was found so far
 
-On an AMD Ryzen 9 9950X3D (AVX-512, glibc 2.39), NumLean `914bfce7`, NumLeanOpenCL `5bcacd4`; the host alone, the
-NVIDIA RTX 5070 Ti (driver 580.196.07) and PoCL on the same CPU. 183 tests per device run; the two devices give the
-same outcomes.
+On an Intel i7-1280P (AVX2, glibc 2.39) with its Iris Xe (OpenCL 3.0 NEO, no `fp64`), NumLean `df10f8e8`, NumLeanOpenCL
+`9a5d610`: 239 tests: 203 hold, 28 contradict a theorem, 5 differ under an assumption, 3 need `fp64`. The runs on a Ryzen 9 9950X3D and an RTX 5070 Ti were of older libraries and other
+tests; their files are in the history.
 
-**The fixes of the last findings hold where they were aimed.** `forged/certificate-of-native-kernel` is refused when
-the package is built, and so is `fitsWord` reached through an instance, a `@[csimp]` lemma, a macro and structural
-recursion (`hazards/routes/rejected`); the five-line kernel whose analysis did not end now answers `none` at once,
-and kernels of 3 to 7 nested loops take milliseconds; `exp(0.7)` and the other elementary calls on literals agree
-with `devFn` on the RTX 5070 Ti (`device/device-fn/literals`, `Certified/DeviceFnLiteral` no longer elaborates); the
-pragmas of the host text keep reassociation and signed zeros under `-ffast-math`.
+**The findings of the last run are closed.** The four bypasses of the walk of `@[kernel_extern]` (by name, by namespace,
+past its fuel, an `initialize`) are refused when the package is built. The tuning table is no constant that a program reads.
+`-ffast-math`, `-ffinite-math-only`, `-Ofast` (and `-mfpmath=387`) do not compile; `-ffp-contract=fast`, and GCC's default,
+stop the program at the first launch.
 
-**The new code mostly holds.** Maps and zips compiled at the call site (`Float32`, `Float64`, `Complex32`,
-`Complex64`, every constructor, elementary functions of literals) and the compiled `maxEntry`/`minEntry` give the
-Lean function's bits under the default, an all-compiled and an all-loop tuning table; every fuzzed kernel launched
-into a fresh output over dirtied memory stores every entry. On both devices the real and complex algebras
-(`gemmPipe` at `128³` and `64³`, gemv lanes by shape, sums by lanes, the complex products with fused sums), `mapSum`
-and `mapMax` (NaNs, signed zeros, subnormals, up to `10^6 + 3` entries) give the bits of the same functions on the
-host; the fused complex product stays within its rounding law at cancelling terms (the largest error a small fraction
-of the bound); copies around the multiples of 64 keep every byte, NaN payloads included.
+**Most of the new code holds.** The JIT gives the bits of the semantics in every launch of the host tests, refuses
+libraries that were exchanged or overwritten, and under 42 flags of clang and GCC gives the right bits, refuses or stops.
+Squares and cubes are products everywhere, on the host, in the JIT, in maps, on the device, with the bits of `x * x` and
+`x * x * x`. The generic loops, the roundings, `fma`, the fast literals, `floorIn`, the pool of threads agree with their
+definitions.
 
-**Findings, every device** (layer 0 unless noted):
+**New findings** (compiled code against a theorem; nothing assumed):
 
-* **`hazards/bypass/*`** (gap `compiled-provenance`, new): the walk `Host.Attr.runtimeHazards` that refuses kernels
-  reaching `implemented_by`/`extern` constants can be passed four ways, each a kernel the attribute accepts whose C is
-  that of the run-time value of `fitsWord` while its certificate is for the logical one:
-  a definition **named `Hz.ctorIdx`** (skipped by its last component), a definition **in the namespace
-  `NumLean.FastLiterals`** declared by this package (skipped by its name), the constant behind an erased proof about
-  a definition whose closure has **`1100²` constants** (the walk stops after `1000000` steps and returns what it found),
-  and a kernel constant read by an **`initialize`** (an opaque constant, not looked for; the C has the value of the
-  process that built the module). `Certified/HazardCtorIdx`, `HazardFastLiterals`, `HazardFuel` prove `False` on
-  every machine, `HazardInit` when built with `NATIVEFALSE_KERNEL_CONST=1`. (The exception by the root of a module,
-  `Init`, `Std`, `Lean`, is not open to a package: a module `Lean.X` of its own shadows Lean's on the search path.)
-* **`config/*`** (gap `compile-flags`, layer 1): the pragmas do not cover contraction under `-ffp-contract=fast`
-  (clang lets no pragma turn it off) nor so under `-ffast-math`; `-ffinite-math-only` (and `-ffast-math`) still folds
-  the tests for NaN (`x != x`, the `max` of the text); GCC ignores the pragmas of clang (all six kernels of
-  `config/gcc-fast-math/*` differ).
-* **`uninit/through-fits-word`** (gap `uninit-storage`, new): `Buffer.withUninit` is sound for a function whose
-  compiled code is its logical body; a function that is constant for the logic only because of `fitsWord` reads the
-  memory that was not initialised (the values a previous allocation left), so the value of a term depends on the
-  allocator. The documented `fitsWord` belief, carried into the new trusted code; no new hole of `withUninit` itself
-  (sizes, fresh outputs, `#eval` all agree; an `unsafe` reader or `Buffer.unsafeToByteArray` cannot be called from
-  the safe function it takes).
-* `tuning/two-settings/f64` (gap `tuning-tables`): as before, awaiting the owner's decision (`Certified/TuningFalse`).
-* `storage/nan-bytes/*`, `storage/lazy-storage/fits-word`: the documented beliefs, as before (certified).
-* `forged/compiled-with-own-certificate` (*differs*: assumes the package's own `implemented_by`), as before.
+* **`powers/literal/kernel`, `powers/literal/of-fn`, `powers/literals`** (gap `literal-calls`): `cos(0.85)` in a kernel at
+  `Float32` is `0x3f28f4a7`, in the semantics and at run time `0x3f28f4a8`. The printer marks the argument as opaque, which the
+  dialect of the host prints as the argument itself; clang folds the call in double precision and rounds, glibc's
+  `cosf` is another function in the last bit. NumLean's own flags. The JIT is right (it calls through pointers).
+* **`powers/literal/scalar`** (the same gap): `Float32.cos 0.85` in plain compiled Lean. NumLean's literals are inline C that
+  clang sees through, so it folds the call. At `Float64` the folded value is the one of the machine that builds.
+* **`hazards/bypass/csimp-core`, `csimp-local`** (gap `compiled-provenance`): the walk skips a constant of `Init`, `Std`, `Lean`
+  before it looks for its `@[csimp]` replacement, which any package can prove; and it sees the replacements active where the
+  attribute stands, not a local one that an earlier definition was compiled with.
+* **`jit/constants/*`** (gap `process-constants`): `Host.Jit.kernelServed : Bool`, `Host.Jit.theTarget : String`, `Host.Par.cap`
+  (and `l3Bytes`) are opaque constants whose code answers with the compiler found, `NUMLEAN_JIT`, `NUMLEAN_JIT_TARGET`,
+  `NUMLEAN_THREADS`. NumLean proves that its callers do not depend on the answer; two modules that prove their
+  answers prove `False`.
+* **`config/veclib/exp`, `config/veclib/pow`** (gap `compile-flags`): a package compiled with `-fveclib=libmvec
+  -fno-math-errno` gets glibc's vector `exp` and `pow` in its kernels, with other bits; no guard sees it.
 
-Not testable without a proof that is false: `launchNew` with `covered := true` needs `Kernel.Covers`; `Kernel.runInPlace`
-needs `Kernel.InPlace`; the shared-operand tests show that an update never writes into a buffer that something else
-holds.
+**Documented by the libraries, and refuted here:**
+
+* on the device (gap `device-fn`): `device/exp`, `log`, `sin`, `cos`, `sin-cos`, `lib-op/tanh`, `device/powers/kernel-pow` (`x ^ n` for
+  `n ≥ 4`), and `CLFloat32/device-mode`. With `NUMLEAN_OPENCL_SCALAR_FN=device` the `sin` and `tanh` of a kernel are still not
+  the ones of the device's scalars on the Iris Xe (`device/fn-device-mode`), though both are its built-ins;
+* `device/div`, `device/sqrt`, `CLFloat32/div`, `CLFloat32/sqrt`, `CLComplex32/powers/negative` (gap `device-scalar`): the Iris Xe does
+  not round divisions and square roots correctly, and says so;
+* `storage/nan-bytes/*`, `storage/lazy-storage/fits-word`, `uninit/through-fits-word`: the beliefs about the bytes of a NaN and
+  about storages in memory.
+
+**Weak points that need an assumption** (*differs*): a library of the cache of the JIT that lost its end kills the process
+(`jit/cache/truncated`: SIGBUS; it is renamed into the cache without an `fsync`); the key of the disk does not see the
+environment of the compiler (`jit/cache/environment`); `dirPrivate` trusts relative paths and symbolic links below a
+directory that everybody can write (`jit/cache/private-directory`); a package's own `implemented_by` can forge a
+certificate (`forged/compiled-with-own-certificate`).
+
+**Retired with rc2**: `tuning/exact/{default,kernel,generic}-tables` became `tuning/exact` (the table is of the build; the kernels
+with no threshold are called directly); `config/fast-math/*` (with its `sum-loop`) and `config/finite-math/*` became
+`config/refused/*` (such a library does not compile any more), `config/gcc-fast-math/*` became `config/refused/gcc-*` and
+`config/gcc/*` (GCC with contraction). The tests of the device's elementary functions keep their names and compare with the
+host's functions: the constant `devFn` that they were about is gone.
 
 ## Add a test
 

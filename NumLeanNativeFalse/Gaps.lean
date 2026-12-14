@@ -74,14 +74,14 @@ def compiledProvenance : Gap where
     @[kernel_extern], i.e. no program declares an @[extern], @[implemented_by] or unsafe constant of that type of \
     its own. The attribute's own certificate certifies the kernel as the logic sees it, while the C is printed from \
     the kernel as the elaborator computes it. Since NumLean 914bfce7 the attribute refuses a kernel whose definition \
-    reaches an implemented_by or extern constant (Host.Attr.runtimeHazards), except by the name of a constant \
-    (ctorIdx, NumLean.FastLiterals), the root of its module (Init, Std, Lean), past a fuel of 1000000 steps, and an \
-    opaque constant with an initializer, which it does not look for."
+    reaches an implemented_by or extern constant (Host.Attr.runtimeHazards). Its walk was closed in rc2 for names, \
+    fuel and initializers; it skips a constant of Lean's own library before it looks for the constant's @[csimp] \
+    replacement, and sees the replacements that are active where the attribute stands, not a local one."
   decls := [trusted% KernelLang.Host.Compiled "a structure whose fields store believes",
     trusted% KernelLang.Host.Cert "an opaque type inhabited only by trusted code",
     trusted% KernelLang.Host.Attr.runtimeHazards "the walk that refuses kernels reaching run-time code",
     target% KernelLang.Host.Compiled.trustedCall]
-  status := "belief (NumLean 689934b8: Host.Cert); the walk of 914bfce7 has four bypasses"
+  status := "belief (NumLean 689934b8: Host.Cert); the walk of rc2 has two bypasses (@[csimp])"
 
 /-- An integer buffer was several unrelated things. Closed: it is its storage. -/
 def intBufferStorage : Gap where
@@ -309,7 +309,7 @@ def mapCode : Gap where
     trusted% KernelLang.Host.HasFamilyCode "the registry of compiled families, by instance search",
     trusted% KernelLang.Host.maxVar64 "the compiled fold of the maximum of the library",
     target% KernelLang.Host.Compiled.trustedCall]
-  status := "open (new, 914bfce7)"
+  status := "open"
 
 /-- A function that does not depend on the contents of a buffer runs on memory that is not initialised. -/
 def uninitStorage : Gap where
@@ -323,6 +323,6 @@ def uninitStorage : Gap where
     that the kernel stores every entry; the C must then store every entry too."
   decls := [target% Buffer.withUninit, trusted% UninitStorage "the class of storages that run such a function",
     trusted% KernelLang.Host.Code.runNew "a launch into memory that is not initialised"]
-  status := "open (new, 914bfce7)"
+  status := "open"
 
 end NumLeanNativeFalse.Gaps
