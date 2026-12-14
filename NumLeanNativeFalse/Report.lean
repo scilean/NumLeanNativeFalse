@@ -104,6 +104,8 @@ def environment : IO Json := do
       ("NUMLEAN_TUNING", ← env "NUMLEAN_TUNING"),
       ("NUMLEAN_TUNING_HOST", ← env "NUMLEAN_TUNING_HOST"),
       ("NumLeanNativeFalse", ← firstLine "git" #["rev-parse", "HEAD"]),
+      -- `false`: the program that ran is older than the sources of the commit
+      ("runner_up_to_date", match ← programUpToDate "nativefalse" with | some b => Json.bool b | none => "Lake was not asked"),
       ("NumLeanNativeFalse_modified", Json.bool !dirty.isEmpty),
       ("packages", Json.mkObj (← packageRevs))])]
 

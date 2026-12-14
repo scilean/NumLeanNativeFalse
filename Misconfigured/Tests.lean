@@ -124,13 +124,19 @@ def hidden : List Test := contract.1 ++ gcc.1 ++ control.1
 
 /-! ### Flags that nothing refuses -/
 
-/-- The program `nativefalse-veclib` (`lake build nativefalse-veclib`), when it is built. -/
+/-- The program `nativefalse-veclib` (`lake build nativefalse-veclib`), when it is built, and from the sources as they are: it is no
+default target, so a change of the package leaves an old one. -/
 def veclib (name : String) : IO Outcome := do
   let exe : System.FilePath := ((← IO.appPath).parent.getD ".") / "nativefalse-veclib"
   unless ← exe.pathExists do return .skipped "lake build nativefalse-veclib first (it links glibc's libmvec)"
+  let fresh ← programUpToDate "nativefalse-veclib"
+  if fresh == some false then return .error "nativefalse-veclib is older than its sources: lake build nativefalse-veclib"
+  let note : Outcome → Outcome
+    | .holds d => .holds (if fresh.isNone then d ++ "; Lake was not asked whether the program is old" else d)
+    | o => o
   let out ← IO.Process.output { cmd := exe.toString, args := #[name] }
   match (out.stdout.splitOn "\n").find? (·.startsWith outcomeMarker) with
-  | some l => return ((Lean.Json.parse (l.drop outcomeMarker.length).toString).toOption.bind Outcome.ofJson?).getD (.error l)
+  | some l => return note (((Lean.Json.parse (l.drop outcomeMarker.length).toString).toOption.bind Outcome.ofJson?).getD (.error l))
   | none => return .error s!"no outcome (exit code {out.exitCode}); {out.stderr.take 300}"
 
 def tests : List Test :=

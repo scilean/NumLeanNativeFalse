@@ -293,4 +293,20 @@ def Outcome.all (os : List (String × Outcome)) : Outcome :=
       let without := (os.filter fun o => (o.2.detail.splitOn "no JIT").length > 1).length
       .holds s!"{os.length} cases{if without == 0 then "" else s!", {without} with no JIT"}"
 
+/-- **Whether a program of this package is what its sources say now** (`lake build --no-build`), or `none` when Lake cannot be asked. An
+old program answers as a new one does. Lake's answer also depends on `LAKE_ARTIFACT_CACHE` (the paths of the objects that were linked), so a
+program is old when it is old with the variable as it is, set and unset. -/
+def programUpToDate (name : String) : IO (Option Bool) := do
+  -- `<package>/.lake/build/bin/<program>`
+  let some root := ((← IO.appPath).parent >>= (·.parent) >>= (·.parent) >>= (·.parent)) | return none
+  for v in [none, some "true", some "false"] do
+    try
+      let out ← IO.Process.output { cmd := "lake", args := #["build", "--no-build", name], cwd := root,
+                                    env := (v.map fun v => ("LAKE_ARTIFACT_CACHE", some v)).toArray }
+      if out.exitCode == 0 then return some true
+      -- 3: "target is out-of-date and needs to be rebuilt"; anything else is no answer
+      if out.exitCode != 3 then return none
+    catch _ => return none
+  return some false
+
 end NumLeanNativeFalse
