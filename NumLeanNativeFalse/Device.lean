@@ -13,7 +13,7 @@ namespace NumLeanNativeFalse
 /-- A test that needs an OpenCL device. -/
 def Test.onDevice (t : Test) : Bool := t.name.startsWith "device/" || t.name.startsWith "CLFloat32/" || t.name.startsWith "CLComplex32/"
 
-def deviceHidden : List Test := DevicePrinted.hidden ++ DeviceLibOps.hidden ++ DeviceScalar.hidden ++ DevicePowers.hidden
+def deviceHidden : List Test := DevicePrinted.hidden ++ DeviceLibOps.hidden ++ DeviceScalar.hidden ++ DevicePowers.hidden ++ DevicePort.hidden
 
 def deviceTests : List Test :=
   DevicePrinted.tests ++ DeviceLaunch.tests ++ DeviceLibOps.tests ++ DeviceScalar.tests ++ DevicePort.tests ++ DevicePowers.tests

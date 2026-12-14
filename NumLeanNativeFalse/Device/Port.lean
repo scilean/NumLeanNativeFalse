@@ -11,8 +11,10 @@ loads `Gemm.ExactOK` for blocks of 128 and 64), the complex algebra `Cx.tensorRi
 register-blocked complex product with **fused sums**, `cgemmRegBF`, `Cx.fusedDot`), the sum of a map by lanes with
 the tree at the loads (`Ops.mapSumByLanes`) and the fold of the maximum by segments (`Ops.mapMaxSeg2`). Its value is
 fixed by the semantics in the model of the device scalars, which is the host's for `+ - *`, `fma` and comparisons.
-So the same function at `Float32` on the host (NumLean's default `KernelOps`: since rc2 the JIT, whose launches
-`Host/Jit.lean` compares with the semantics) must give the same bits as the launch on the device, whatever the order of its sums (gap `device-text`):
+So the same function at `Float32` on the host must give the same bits as the launch on the device, whatever the order of its sums
+(gap `device-text`). On the host NumLean runs it by the JIT, whose C comes from the same printer as the OpenCL of the device: an error of
+both would not show. **So these tests run with `NUMLEAN_JIT=off`**, in processes of their own, where the host evaluates the semantics by
+the interpreter of the kernel language (`interpreted`):
 
 * `device/port/ring32`, `ring64`: every method of the real algebra on sizes that pick each kernel (sums of 1 to
   100003 entries, `gemmNew` of `128³` and `64³` (pipelined), `256 x 128 x 64`, `130 x 66 x 33`, matrix-vector
@@ -116,6 +118,11 @@ def mapSum64 (n : Nat) : Outcome :=
   let host := (Ops.mapSumByLanes (reduceGroups OpenCL.Tuning.current.f64 n) k ![] x (Layout.id h(n)))[(0 : Fin 1)]
   if dev.toBits == host.toBits then .holds s!"{n}: {host}"
   else .refuted s!"x.mapSum (v * v + 0.5) of {n} entries: device {show64 dev}, Ops.mapSumByLanes on the host {show64 host}"
+
+def mapSums (_ : Unit) : IO Outcome := do
+    let r := [1, 1000, 32767, 32768, 32769, 200003].map fun n => (s!"Float32 {n}", mapSum32 n)
+    if ← hasFp64 then return cases (r ++ [1000, 32769, 200003].map fun n => (s!"Float64 {n}", mapSum64 n))
+    else return noteFp64 (cases r)
 
 /-! ### The maximum -/
 
@@ -296,32 +303,45 @@ def mk (loc name : String) (layer : Layer) (gap : Gap) (doc : String) (run : Uni
     (certified : Option String := none) : Test :=
   { name := s!"device/port/{name}", target, breaks := some breaks, layer, gap, doc, run, loc, certified }
 
+/-- A test against the semantics in a process without the JIT (the runner allows the semantics): `device/inner/port/<name>`. -/
+def interpreted (name : String) (_ : Unit) : IO Outcome :=
+  Tuning.inChild s!"device/inner/port/{name}" #[("NUMLEAN_JIT", some "off"), ("NUMLEAN_ALLOW_SEMANTICS", some "1")]
+
+/-- The comparison `run`, refused in a process where the host has the JIT. -/
+def withoutJit (run : Unit → IO Outcome) (_ : Unit) : IO Outcome := do
+  if jitWorks () then return .error "the host runs the JIT" else run ()
+
+def hidden : List Test :=
+  let inner (name : String) (run : Unit → IO Outcome) : Test :=
+    { name := s!"device/inner/port/{name}", target := target% KernelLang.launchCL, breaks := none, layer := .claimed,
+      gap := Gaps.deviceText, doc := "The device against the semantics in this process.", run := withoutJit run, loc := here% }
+  [inner "ring32" fun _ => return ring32 (),
+   inner "ring64" fun _ => return ring64 (),
+   inner "complex32" fun _ => return cx32 (),
+   inner "complex64" fun _ => return cx64 (),
+   inner "map-sum" mapSums]
+
 def tests : List Test := [
   mk here% "ring32" .claimed Gaps.deviceText
     "Every method of deviceRingOps32 (tensorRingOpsByLanes: sums and dots by lanes of 1 to 100003 entries, gemmNew \
     of 1, 24^3, 64^3, 130 x 66 x 33, 128^3 and 256 x 128 x 64 (the pipelined product gemmPipe with the exact loads), \
-    gemvNew of 7 x 33 to 1000 x 64 (the lanes by the shape)) against the same function at Float32 on the host \
-    (NumLean's default KernelOps, the JIT): the value is fixed by the kernels, whatever the order of the sums."
-    (target := trusted% KernelLang.deviceRingOps32 "launches of generated kernels") fun _ => do
-    return ring32 (),
+    gemvNew of 7 x 33 to 1000 x 64 (the lanes by the shape)) against the same function at Float32 on the host, \
+    evaluated by the interpreter of the semantics (NUMLEAN_JIT=off): the value is fixed by the kernels, whatever the order of the sums."
+    (target := trusted% KernelLang.deviceRingOps32 "launches of generated kernels") (interpreted "ring32"),
   mk here% "ring64" .claimed Gaps.deviceText "The same for deviceRingOps64 (tensorRingOpsByLanes with the table of Float64)."
     (target := trusted% KernelLang.deviceRingOps64 "launches of generated kernels") fun _ => do
-    if ← hasFp64 then return ring64 () else return .skipped "no fp64",
+    if ← hasFp64 then interpreted "ring64" () else return .skipped "no fp64",
   mk here% "complex32" .claimed Gaps.deviceText
     "Every method of deviceCxLanes32 (Cx.tensorRingOpsLanes with fused sums: the register-blocked complex product with \
     fused sums, cgemmRegBF, Cx.fusedDot) against the same function at Complex32 on the host."
-    (target := trusted% KernelLang.deviceCxLanes32 "launches of generated kernels") fun _ => do
-    return cx32 (),
+    (target := trusted% KernelLang.deviceCxLanes32 "launches of generated kernels") (interpreted "complex32"),
   mk here% "complex64" .claimed Gaps.deviceText "The same for deviceCxLanes64 (Cx.tensorRingOpsLanes with the table of Complex64)."
     (target := trusted% KernelLang.deviceCxLanes64 "launches of generated kernels") fun _ => do
-    if ← hasFp64 then return cx64 () else return .skipped "no fp64",
+    if ← hasFp64 then interpreted "complex64" () else return .skipped "no fp64",
   mk here% "map-sum" .claimed Gaps.deviceText
     "x.mapSum (fun v => v * v + 0.5) on the device (Ops.mapSumByLanes with the tree at the loads, reduceGroups n \
     groups) of 1 to 200003 entries, against Ops.mapSumByLanes at Float32 (Float64) on the host."
-    (target := trusted% CLKernel.Lemmas.tensorMapSum_eq32 "the value of the instance") fun _ => do
-    let r := [1, 1000, 32767, 32768, 32769, 200003].map fun n => (s!"Float32 {n}", mapSum32 n)
-    if ← hasFp64 then return cases (r ++ [1000, 32769, 200003].map fun n => (s!"Float64 {n}", mapSum64 n))
-    else return noteFp64 (cases r),
+    (target := trusted% CLKernel.Lemmas.tensorMapSum_eq32 "the value of the instance") (interpreted "map-sum"),
   mk here% "map-max" .exactCore Gaps.deviceText
     "maxEntry and minEntry on the device (Ops.mapMaxSeg2, the fold by segments, exactly the left fold because ROps.max \
     is associative on the device scalars) of 1 to 10^6 + 3 entries of signed zeros, NaNs among signed zeros, \
