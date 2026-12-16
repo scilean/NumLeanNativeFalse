@@ -240,7 +240,7 @@ elaborate and are in the history: `ForgedCompiled`, `ForgedIntBuffer`, `UserPrim
 ## What was found so far
 
 On an Intel i7-1280P (AVX2, glibc 2.39) with its Iris Xe (OpenCL 3.0 NEO, no `fp64`), NumLean `1183feef`, NumLeanOpenCL
-`b755398`: of @T tests @H hold, @N contradict a theorem, @D differ under an assumption of the test, and 3
+`b755398`: of 256 tests 225 hold, 23 contradict a theorem, 5 differ under an assumption of the test, and 3
 need `fp64`. The runs on a Ryzen 9 9950X3D and an RTX 5070 Ti were of older libraries and other tests;
 their files are in the history.
 
