@@ -289,9 +289,11 @@ def Outcome.all (os : List (String × Outcome)) : Outcome :=
     match os.find? fun o => o.2 matches .error _ with
     | some (n, o) => .error s!"{n}: {o.detail}"
     | none =>
-      -- a launch that the JIT did not compute is said, also through a list of cases
-      let without := (os.filter fun o => (o.2.detail.splitOn "no JIT").length > 1).length
-      .holds s!"{os.length} cases{if without == 0 then "" else s!", {without} with no JIT"}"
+      -- a launch that did not run C although the logic allows it is said, also through a list of cases
+      let saying (w : String) := (os.filter fun o => (o.2.detail.splitOn w).length > 1).length
+      let count (w what : String) := if saying w == 0 then "" else s!", {saying w} with {what}"
+      .holds s!"{os.length} cases{count "no JIT" "no JIT"}{count "the C refuses" "a launch where the C refuses what the logic allows"}\
+        {count "(no text" "a kernel that has no text"}"
 
 /-- The variable by which the runner tells a test what `programUpToDate name` said. -/
 def askedVar (name : String) : String := s!"NATIVEFALSE_UP_TO_DATE_{name}"

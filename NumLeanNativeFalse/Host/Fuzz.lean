@@ -14,7 +14,7 @@ namespace NumLeanNativeFalse.Fuzz
 open NumLean NumLean.KernelLang NumLean.Tensor NumLeanNativeFalse.Gen NumLeanNativeFalse.FuzzCmd
 
 /-- One kernel over the parameter sets: the launches that ran C, those that ran the semantics, and what differs. -/
-def runOne (s : Nat) : Nat × Nat × Option String := Id.run do
+def runOne (s : Nat) : Nat × Nat × Option Outcome := Id.run do
   let k := kernelOf s
   let n := 41
   let x : Tensor Float32 (Fin 29) := marks p32 29 1
@@ -26,10 +26,12 @@ def runOne (s : Nat) : Nat × Nat × Option String := Id.run do
     let params : Env Float32 k.toKernel.sig.params := (p, (q, (flag, ())))
     let ins : Ins Float32 k.toKernel.sig.bufs := (AnyBuf.ofTensor x, (AnyBuf.ofInt32 t, (AnyBuf.ofTensor y, ())))
     let zeros : Tensor Float32 (Fin n) := vec n fun _ => 0
-    if entryWord k.toKernel params ins [n] zeros false == 0 then slow := slow + 1 else ran := ran + 1
+    if ranC k.toKernel params ins [n] zeros then ran := ran + 1 else slow := slow + 1
     match launch p32 k params ins [n] zeros with
     | .holds _ => pure ()
-    | o => return (ran, slow, some s!"random kernel {s} with p = {p}, q = {q}, flag = {flag}: {o.detail}")
+    | o =>
+      let say := s!"random kernel {s} with p = {p}, q = {q}, flag = {flag}: {o.detail}"
+      return (ran, slow, some (if o matches .refuted _ then .refuted say else .error say))
   return (ran, slow, none)
 
 /-- The kernels of `n` seeds from `s` on. -/
@@ -41,7 +43,7 @@ def runSeeds (s n : Nat) : IO Outcome := do
     let (r, sl, bad) := runOne i
     ran := ran + r
     slow := slow + sl
-    if let some w := bad then return .refuted w
+    if let some o := bad then return o
   let refused := (skipped.filter (·.2 == "refused")).map (·.1)
   let hung := (skipped.filter (·.2 != "refused")).map (·.1)
   let what := s!"{good.length} kernels, {ran} launches of C compared, {slow} ran the semantics; without a bound of their integers: {refused}"

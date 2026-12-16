@@ -213,8 +213,9 @@ def maxInner (_ : Unit) : IO Outcome := do
   if t.data.size == 1234567 then IO.println "?"
 
 /-- One kernel of the fuzzer into a fresh output, after dirtying the memory. -/
-def freshFuzz (s : Nat) : IO (Option String) := do
+def freshFuzz (s : Nat) : IO (Except Outcome Nat) := do
   let n := 41
+  let mut ran := 0
   let x : Tensor Float32 (Fin 29) := marks p32 29 1
   let y : Tensor Float32 (Fin 53) := marks p32 53 1000
   let t := Gen.tbuf 37 s
@@ -222,18 +223,26 @@ def freshFuzz (s : Nat) : IO (Option String) := do
   for (p, q) in Gen.paramSets, flag in [true, false, true, false, false, true, true, false, true, false, true, false] do
     let params : Env Float32 k.sig.params := (p, (q, (flag, ())))
     let ins : Ins Float32 k.sig.bufs := (AnyBuf.ofTensor x, (AnyBuf.ofInt32 t, (AnyBuf.ofTensor y, ())))
-    let spec := arr (k.toKernel.evalTensor params ins [n] (vec n fun _ => 0))
+    let zeros : Tensor Float32 (Fin n) := vec n fun _ => 0
+    if let .error o := ranAs k.toKernel params ins [n] zeros then
+      return .error (if o matches .refuted _ then .refuted s!"random kernel {s}: {o.detail}" else .error s!"random kernel {s}: {o.detail}")
+    if ranC k.toKernel params ins [n] zeros then ran := ran + 1
+    let spec := arr (k.toKernel.evalTensor params ins [n] zeros)
     dirty32 n 1234567.0
     let got := arr (k.runFlat params ins [n])
     if let .refuted w := compare32 spec got then
-      return some s!"random kernel {s}, p = {p}, q = {q}, flag = {flag}: {w}"
-  return none
+      return .error (.refuted s!"random kernel {s}, p = {p}, q = {q}, flag = {flag}: {w}")
+  return .ok ran
 
 def freshAll (_ : Unit) : IO Outcome := do
-  let (good, _) ← FuzzCmd.seeds 1 100
+  let (good, _) ← FuzzCmd.seeds 1 250
+  let mut ran := 0
   for s in good do
-    if let some w ← freshFuzz s then return .refuted w
-  return .holds s!"{good.length} kernels of the fuzzer, 12 parameter sets each, into memory left with 1234567.0: every entry stored"
+    match ← freshFuzz s with
+    | .error o => return o
+    | .ok r => ran := ran + r
+  if ran == 0 then return .skipped "no launch ran C"
+  return .holds s!"{good.length} kernels of the fuzzer, 12 parameter sets each ({ran} launches ran C), into memory left with 1234567.0: every entry stored"
 
 /-- `withUninit` of `m` elements gives a buffer of `m` elements. -/
 def uninitSize (_ : Unit) : IO Outcome := do
@@ -309,7 +318,7 @@ def tests : List Test := [
     reassociated evaluation gives other bits), on 300 and 5000 floats of every kind, against Tensor.ofFn of the same \
     lambda, in processes with the default settings, the JIT off, one thread and 7 threads."
     fun _ => under4 "maps/inner/real",
-  mk here% "maps/complex" .exactCore Gaps.mapCode (trusted% KernelLang.KernelOps.loopOr "chooses the Lean loop or the launch")
+  mk here% "maps/complex" .exactCore Gaps.inPlaceLaunch (trusted% KernelLang.KernelOps.loopOr "chooses the Lean loop or the launch")
     (some ``Tensor.Lemmas.map_eq_ofFn)
     "x.map f and x.zipWith f y at Complex64 and Complex32 (complex + - * /, star, make, cabs, re) on parts of every \
     kind, against Tensor.ofFn of the same lambda, in the same four processes." fun _ => under4 "maps/inner/complex",
@@ -320,7 +329,7 @@ def tests : List Test := [
     under4 "maps/inner/max",
   mk here% "uninit/fresh-outputs" .plumbing Gaps.uninitStorage (target% Buffer.withUninit)
     (some ``Kernel.Lemmas.runNew_eq)
-    "The kernels of the fuzzer's first hundred seeds, 12 parameter sets each, launched into a fresh output (ElemKernel.runFlat: \
+    "The kernels of the fuzzer's 250 seeds (those of fuzz/*), 12 parameter sets each, launched into a fresh output (ElemKernel.runFlat: \
     memory that is not initialised) right after memory of the same size was left with 1234567.0, \
     against the semantics from zeros: every entry must be stored." freshAll,
   mk here% "uninit/size" .plumbing Gaps.uninitStorage (target% Buffer.withUninit) (some ``UninitStorage.withUninit_eq)

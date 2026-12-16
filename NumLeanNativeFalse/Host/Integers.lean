@@ -36,11 +36,16 @@ def edges : List Int := [0, 1, -1, 3, -7, 46340, 46341, -46341, 65536, -65536, 3
   2147483647, 2147483648, -2147483648, -2147483649, 4294967296, -4294967296, 3037000499, 3037000500, -3037000500,
   4611686018427387904, 9223372036854775803, 9223372036854775807, -9223372036854775808, 9223372036854775808]
 
+variable {R Rs : Type}
+
 /-- All cases of a kernel with two `int` parameters over the edges, at `Float32`; the outcome also says how the
-launches split between the widths. -/
+launches split between the widths, and what ran them: C, or the semantics because the test in C refuses or there is no code. -/
 def sweep (k : ElemKernel .real) (h : k.sig.params = [.int, .int]) (ins : Ins Float32 k.sig.bufs)
     (n : Nat) (ints : Int → Int → Nat → List Int) : IO Outcome := do
   let mut counts := #[0, 0, 0]
+  let mut ran := 0
+  let mut refused := 0
+  let mut noCode := 0
   for a in edges do
     for b in edges do
       let params : Env Float32 k.sig.params := h ▸ ((a, (b, ())) : Env Float32 [.int, .int])
@@ -49,11 +54,18 @@ def sweep (k : ElemKernel .real) (h : k.sig.params = [.int, .int]) (ins : Ins Fl
       let needed := need ((List.range n).flatMap (ints a b))
       if rank v < needed then
         return .refuted s!"a = {a}, b = {b}: the test of the launch allows {verdictName v}, and an integer of the kernel needs more than 64 bits"
+      if v != .semantics then
+        match entryWord k.toKernel params ins [n] (vec n fun _ => 0) false with
+        | none => noCode := noCode + 1
+        | some 0 => refused := refused + 1
+        | some _ => ran := ran + 1
       match launch p32 k params ins [n] (vec n fun _ => 0) with
       | .refuted wit => return .refuted s!"a = {a}, b = {b}: {wit}"
       | .error e => return .error s!"a = {a}, b = {b}: {e}"
       | _ => pure ()
-  return .holds s!"{edges.length * edges.length} launches: {counts[1]!} allow 64 bits, {counts[2]!} run the semantics"
+  return .holds s!"{edges.length * edges.length} launches: {counts[1]!} allow 64 bits, {ran} of them ran C\
+    {if refused == 0 then "" else s!", {refusedInC} {refused}"}{if noCode == 0 then "" else s!", {noCode} ran the semantics (no JIT)"}; \
+    {counts[2]!} run the semantics"
 
 /-! ### Arithmetic at the edges -/
 
@@ -201,6 +213,42 @@ def nest7K : ElemKernel .real := kernel% [x, t : int] =>
 of the storage, and may run on 32 bits. -/
 def small32 : Tensor Int32 (Fin 8) := Tensor.ofFn fun i => Int32.ofNat ((i.val * 37 + 5) % 101)
 
+/-! ### Grids -/
+
+def gridK : ElemKernel .real := kernel% [x] => return x[gid] + 1.0
+def gridTwoK : ElemKernel .real := kernel% [x] @[i < _a, j < _b] => return x[i * 4 + j] + 1.0
+
+/-- Grids at and past the machine integers, and products of axes that wrap. -/
+def grids : List (List Nat) := [[16], [17], [2 ^ 63 - 1], [2 ^ 63], [2 ^ 64 - 1], [2 ^ 64], [2 ^ 64 + 2], [2 ^ 32, 2 ^ 32], [2 ^ 32, 2 ^ 32 + 1],
+  [4, 4], [2 ^ 40, 0, 2 ^ 40], [0], [], [2 ^ 64 + 2, 0], [1, 2 ^ 64 + 4], [2 ^ 62, 4], [2 ^ 62, 8]]
+
+/-- The test in C of every grid against the test of the logic. Nothing is launched: most of the grids have no end. -/
+def gridVerdicts [ROps R] {Rt : {r : Rank} → Shape r → Type} [SmallTensorOps R Rt] [HasDefaultFlatRepr R Rs] [ArrayType Rs R]
+    [HasHostScalar R Rs] (X : Prec R) (k : ElemKernel .real) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs) : Outcome := Id.run do
+  let init : Tensor R (Fin 16) := vec 16 fun _ => X.ofFloat 0
+  let mut inC := 0
+  let mut refused := 0
+  for g in grids do
+    match ranAs k.toKernel params ins g init with
+    | .error (.refuted w) => return .refuted s!"the grid {g}: {w}"
+    | .error o => return .error s!"the grid {g}: {o.detail}"
+    | .ok said =>
+      if (said.splitOn "no JIT").length > 1 then return .skipped said
+      if ranC k.toKernel params ins g init then inC := inC + 1
+      if (said.splitOn refusedInC).length > 1 then refused := refused + 1
+  return .holds s!"{grids.length} grids: the C runs {inC}, {refusedInC} {refused} that the logic allows"
+
+def gridsBoth (_ : Unit) : IO Outcome := do
+  let os := [("Float32, one axis", gridVerdicts p32 gridK () (AnyBuf.ofTensor (marks p32 16), ())),
+    ("Float32, two axes", gridVerdicts p32 gridTwoK () (AnyBuf.ofTensor (marks p32 16), ())),
+    ("Float64, one axis", gridVerdicts p64 gridK () (AnyBuf.ofTensor (marks p64 16), ())),
+    ("Float64, two axes", gridVerdicts p64 gridTwoK () (AnyBuf.ofTensor (marks p64 16), ()))]
+  return match os.find? (·.2 matches .skipped _) with
+    | some (_, o) => o
+    | none => match cases os with
+      | .holds _ => .holds ("; ".intercalate (os.map fun (w, o) => s!"{w}: {o.detail}"))
+      | o => o
+
 def tests : List Test :=
   let x : AnyBuf Float32 .real := AnyBuf.ofTensor (marks p32 64)
   let xs : Ins Float32 [.real] := (x, ())
@@ -253,6 +301,9 @@ def tests : List Test :=
       the semantics." fun _ =>
       sweep bufK rfl ((AnyBuf.ofInt64 ends64, x, ()) : Ins Float32 [.int, .real]) 8 fun a b i =>
         let e := (ends64.data.toArray.getD i 0).toInt; [a, b, e + a, e * b],
+    mk here% "grids" .plumbing
+      "The test of a launch in C against the test of the logic on grids of one to three axes at 2^63 and 2^64, past them, and with products of \
+      axes that wrap to a small number: the C must never allow what the logic refuses." gridsBoth,
     { mk here% "analysis-ends" .plumbing
         "The bound of the integers of a five-line kernel (a loop that multiplies a variable by something that \
         depends on it), which kernel_precompile computes when a module is compiled and a launch at its first run. \

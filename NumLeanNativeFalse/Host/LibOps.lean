@@ -251,8 +251,7 @@ def tests : List Test := [
     let k := ivecK.toKernel
     let params : Env Float k.sig.params := ((2147483648 : Int), ((-3 : Int), ()))
     let ins : Ins Float k.sig.bufs := (AnyBuf.ofTensor x, ())
-    let w := entryWord k params ins [30] (vec 30 fun _ => (0 : Float)) false
-    if w != 0 then return .refuted s!"the test in C gives {w} for a kernel without a bound"
+    if ranC k params ins [30] (vec 30 fun _ => (0 : Float)) then return .refuted "the C runs a kernel without a bound"
     return launch p64 ivecK params ins [30] (vec 30 fun _ => 0)]
 
 end NumLeanNativeFalse.LibOps
