@@ -303,46 +303,36 @@ abbrev PreIn {R : Type} [ROps R] (lo hi : Int) (x : R) : Prop := ROps.IsFinite x
 /-- `floorIn[lo, hi]` of a load. -/
 def floorLoad (lo hi : Int) : ElemKernel .real := kernel% [xs] => return real(floorIn[↑(lo), ↑(hi)](xs[gid]))
 
-@[kernel_extern] def truncBig : ElemKernel .real := floorLoad 0 2147483648
-@[kernel_extern] def floorWide : ElemKernel .real := floorLoad (-2147483648) 2147483648
+def truncBig : ElemKernel .real := floorLoad 0 2147483648
+def floorWide : ElemKernel .real := floorLoad (-2147483648) 2147483648
 
-/-- The floats of `x` that satisfy the precondition, launched with its proof. -/
-def floorIn64 (lo hi : Int) (c : Host.Code (floorLoad lo hi).toKernel Float)
-    (hpre : ∀ (params : Env Float (floorLoad lo hi).toKernel.sig.params) (bufs : Bufs Float (floorLoad lo hi).toKernel.sig.bufs)
-      (gdims : List Nat), (∀ j : Int, PreIn lo hi ((Bufs.get .here bufs).read j)) → (floorLoad lo hi).toKernel.CallsPre params bufs gdims)
-    (x : Array Float) : Outcome :=
-  let ys := x.filter fun v => v.isFinite && decide (lo ≤ Float64.floorInt v) && decide (Float64.floorInt v < hi)
-  let n := ys.size
-  let xs : Tensor Float (Fin n) := Tensor.ofFn fun i => ys[i]
-  let ins : Ins Float (floorLoad lo hi).toKernel.sig.bufs := (AnyBuf.ofTensor xs, ())
-  if h : PreIn lo hi (0 : Float) ∧ ∀ i : Fin n, PreIn lo hi xs[i] then
-    let init : Tensor Float (Fin n) := vec n fun _ => 0
-    have hp := hpre () (Ins.views _ ins) [n] (AnyBuf.Lemmas.forall_read_ofTensor xs h.1 h.2)
-    let cmp (what : String) (t : Tensor Float (Fin n)) : Outcome :=
-      compare64 (arr ((floorLoad lo hi).toKernel.evalTensorAt () ins [n] 0 init)) (arr t) s!"{n} values, {what}"
-    let (jit, said) := jitCase (jitRun (floorLoad lo hi).toKernel () ins [n] 0 init true fun _ => hp) true cmp
-    match Outcome.all ([("the compiled kernel", cmp "the compiled kernel" (c.runAtPre () ins [n] 0 init hp))] ++ jit) with
-    | .holds _ => .holds s!"{n} values{said}"
-    | o => o
-  else .error "the precondition fails"
+/-- The launch obligation of `floorLoad lo hi`: every element that a work item loads satisfies the precondition. -/
+theorem floorLoad_callsPre {R : Type} [ROps R] {Rt : {r : Rank} → Shape r → Type} [SmallTensorOps R Rt] (lo hi : Int)
+    (params : Env R (floorLoad lo hi).toKernel.sig.params) (bufs : Bufs R (floorLoad lo hi).toKernel.sig.bufs) (gdims : List Nat)
+    (h : ∀ g < axesSize gdims, PreIn lo hi ((Bufs.get .here bufs).read (g : Int))) :
+    (floorLoad lo hi).toKernel.CallsPre params bufs gdims :=
+  ElemKernel.Lemmas.callsPre_toKernel _ fun g hg => ⟨fun ⟨0, _⟩ => trivial, h g hg⟩
 
-def floorIn32 (lo hi : Int) (c : Host.Code (floorLoad lo hi).toKernel Float32)
-    (hpre : ∀ (params : Env Float32 (floorLoad lo hi).toKernel.sig.params) (bufs : Bufs Float32 (floorLoad lo hi).toKernel.sig.bufs)
-      (gdims : List Nat), (∀ j : Int, PreIn lo hi ((Bufs.get .here bufs).read j)) → (floorLoad lo hi).toKernel.CallsPre params bufs gdims)
-    (x : Array Float32) : Outcome :=
-  let ys := x.filter fun v => v.isFinite && decide (lo ≤ Float32.floorInt v) && decide (Float32.floorInt v < hi)
+/-- The numbers of `x` that satisfy the precondition, launched with its proof (`KernelOps.launchPre`): no bounds test and no
+test of the calls is left in the C, and without the proof the launch must run the semantics. -/
+def floorIn {R Rs : Type} {Rt : {r : Rank} → Shape r → Type} [ROps R] [SmallTensorOps R Rt] [HasDefaultFlatRepr R Rs]
+    [ArrayType Rs R] [HasHostScalar R Rs] (X : Prec R) (lo hi : Int) [DecidablePred (PreIn (R := R) lo hi)] (x : Array R) : Outcome :=
+  let ys := x.filter fun v => decide (PreIn lo hi v)
   let n := ys.size
-  let xs : Tensor Float32 (Fin n) := Tensor.ofFn fun i => ys[i]
-  let ins : Ins Float32 (floorLoad lo hi).toKernel.sig.bufs := (AnyBuf.ofTensor xs, ())
-  if h : PreIn lo hi (0 : Float32) ∧ ∀ i : Fin n, PreIn lo hi xs[i] then
-    let init : Tensor Float32 (Fin n) := vec n fun _ => 0
-    have hp := hpre () (Ins.views _ ins) [n] (AnyBuf.Lemmas.forall_read_ofTensor xs h.1 h.2)
-    let cmp (what : String) (t : Tensor Float32 (Fin n)) : Outcome :=
-      compare32 (arr ((floorLoad lo hi).toKernel.evalTensorAt () ins [n] 0 init)) (arr t) s!"{n} values, {what}"
-    let (jit, said) := jitCase (jitRun (floorLoad lo hi).toKernel () ins [n] 0 init true fun _ => hp) true cmp
-    match Outcome.all ([("the compiled kernel", cmp "the compiled kernel" (c.runAtPre () ins [n] 0 init hp))] ++ jit) with
-    | .holds _ => .holds s!"{n} values{said}"
-    | o => o
+  let xs : Tensor R (Fin n) := Tensor.ofFn fun i => ys[i]
+  let K := (floorLoad lo hi).toKernel
+  let ins : Ins R K.sig.bufs := (AnyBuf.ofTensor xs, ())
+  if h : ∀ g < axesSize [n], PreIn lo hi ((Bufs.get .here (Ins.views _ ins)).read (g : Int)) then
+    let init : Tensor R (Fin n) := vec n fun _ => X.ofFloat 0
+    have hp := floorLoad_callsPre lo hi () (Ins.views _ ins) [n] h
+    match ranAs K () ins [n] init, ranAs K () ins [n] init true with
+    | .error o, _ | _, .error o => o
+    | .ok without, .ok said =>
+      if without != verdictName .semantics then .refuted s!"without the proof the launch runs: {without}"
+      else
+        let got : Outs R [n] := (KernelOps.launchPre K () ins [n] [.fresh n] (init, ())
+          (ElemKernel.Lemmas.independent_toKernel (floorLoad lo hi) () (Ins.views _ ins) [n] n) ⟨trivial, List.nodup_nil⟩ hp).val
+        compareBy X.bits X.fmt (arr (K.evalTensorAt () ins [n] 0 init)) (arr got.1) s!"{n} values, {said}"
   else .error "the precondition fails"
 
 def floorIns (_ : Unit) : IO Outcome := do
@@ -350,13 +340,13 @@ def floorIns (_ : Unit) : IO Outcome := do
   let e32 := (2147483648.0 : Float32)
   let x := ties64 () ++ #[Float.ofBits (e.toBits - 1), -e, Float.ofBits ((-e).toBits - 1), e - 0.5, -e + 0.5] ++ arr (floats64 4096 31)
   let y := ties32 () ++ #[Float32.ofBits (e32.toBits - 1), -e32, Float32.ofBits ((-e32).toBits - 1)] ++ arr (floats32 4096 31)
-  return cases [("[0, 2^31), Float64", floorIn64 _ _ truncBig.host64 truncBig.callsPre_of_loads x),
-    ("[-2^31, 2^31), Float64", floorIn64 _ _ floorWide.host64 floorWide.callsPre_of_loads x),
-    ("[0, 2^31), Float32", floorIn32 _ _ truncBig.host32 truncBig.callsPre_of_loads y),
-    ("[-2^31, 2^31), Float32", floorIn32 _ _ floorWide.host32 floorWide.callsPre_of_loads y)]
+  return cases [("[0, 2^31), Float64", floorIn p64 0 2147483648 x),
+    ("[-2^31, 2^31), Float64", floorIn p64 (-2147483648) 2147483648 x),
+    ("[0, 2^31), Float32", floorIn p32 0 2147483648 y),
+    ("[-2^31, 2^31), Float32", floorIn p32 (-2147483648) 2147483648 y)]
 
 /-- `isinf(x[gid])`, `isnan(x[gid])` as `1`, `2`, `0`, on `x` and on `x - y`, `x / y`, which a compiler that assumes finite numbers folds. -/
-@[kernel_extern] def kindK : ElemKernel .real :=
+def kindK : ElemKernel .real :=
   let S : Sig := { params := [], bufs := [.real, .real] }
   let lit (m : Nat) : Expr S [] .real := .litSci m false 0
   let kind (a : Expr S [] .real) : Expr S [] .real :=
@@ -423,7 +413,7 @@ def mk (loc name : String) (layer : Layer) (gap : Gap) (target : Target) (breaks
 
 def hidden : List Test := [
   mk here% "inner/semantics" .plumbing Gaps.semanticsStop (target% KernelLang.runSemantics) none "runSemantics in this process." semantics,
-  mk here% "inner/pool" .exactCore Gaps.threadPool (target% KernelLang.Host.Compiled.trustedCall) none
+  mk here% "inner/pool" .exactCore Gaps.threadPool (target% KernelLang.Host.Jit.launchWith) none
     "Concurrent operations in this process against the same ones alone." poolInner]
 
 def tests : List Test := [
@@ -447,17 +437,17 @@ def tests : List Test := [
     other holder of the buffer alone." blocks,
   mk here% "real-inner" .exactCore Gaps.genericLoops (target% Tensor.Internal.realInner) none
     "The real inner product of complex tensors against its four lanes, at lengths 0 to 101." realInners,
-  mk here% "floor-in" .exactCore Gaps.libOpText (target% KernelLang.Host.Compiled.trustedCall) (some ``Host.Compiled.Lemmas.runAt_eq)
+  mk here% "floor-in" .exactCore Gaps.libOpText (target% KernelLang.Host.Jit.launchWith) (some ``Kernel.Lemmas.run_eq)
     "floorIn in a compiled kernel (a conversion to int, with a correction for a negative lower bound) launched with the proof of its \
     precondition, and the same by the JIT, against the floor, up to the two ends of the range." floorIns,
-  mk here% "is-inf" .exactCore Gaps.libOpText (target% KernelLang.Host.Compiled.trustedCall) (some ``Host.Compiled.Lemmas.runAt_eq)
+  mk here% "is-inf" .exactCore Gaps.libOpText (target% KernelLang.Host.Jit.launchWith) (some ``Kernel.Lemmas.run_eq)
     "isinf and isnan of x, x - y and x / y in a compiled kernel against the semantics, on floats of every kind." fun _ => return cases [
-      ("Float32", binary p32 kindK kindK.host32 rfl rfl (floats32 4096 1) (floats32 4096 2)),
-      ("Float64", binary p64 kindK kindK.host64 rfl rfl (floats64 4096 1) (floats64 4096 2))],
+      ("Float32", binary p32 kindK rfl rfl (floats32 4096 1) (floats32 4096 2)),
+      ("Float64", binary p64 kindK rfl rfl (floats64 4096 1) (floats64 4096 2))],
   mk here% "semantics-stop" .plumbing Gaps.semanticsStop (target% KernelLang.runSemantics) none
     "A launch without compiled code in processes with NUMLEAN_ALLOW_SEMANTICS unset, 0, empty, true, \" 1\" (each must stop with a message \
     and no value) and 1 (it computes the value)." semanticsStop,
-  mk here% "pool" .exactCore Gaps.threadPool (target% KernelLang.Host.Compiled.trustedCall) (some ``Host.Compiled.Lemmas.runAt_eq)
+  mk here% "pool" .exactCore Gaps.threadPool (target% KernelLang.Host.Jit.launchWith) (some ``Kernel.Lemmas.run_eq)
     "Ten tasks at once compute sums, maps and matrix products large enough for a team of threads, in processes with 1, 2, 7 and 64 \
     threads: the bits of the operations alone, and the same bits for every number of threads." pool]
 

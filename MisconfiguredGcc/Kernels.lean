@@ -9,8 +9,9 @@ import MisconfiguredTemplate
 
 namespace MisconfiguredGcc
 
-open NumLean NumLean.KernelLang
+open Misconfigured.Template
 
-misconfigured_kernels
+kernel_precompile mulAdd, addSub, isNaN, addZero, sumLoop, maxK, infSub, expK, powK at Float32, Float64
+kernel_precompile mulAdd, addSub, isNaN, addZero, sumLoop, maxK, infSub, expK, powK at Float32, Float64 (target "avx2,fma")
 
 end MisconfiguredGcc

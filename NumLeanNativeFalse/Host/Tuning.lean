@@ -143,7 +143,7 @@ def dotBits64 (_ : Unit) : UInt64 :=
 def toSeven (n : Nat) : Layout h(n) h(7) := FinHTupleMap.const h(n) h(7) h(3) (by simp)
 
 /-- The ordered scatter-add of `n` entries into one place: by the generic loop, by the instance, and by the compiled
-launch with no floor, on one thread and on a team of 7. -/
+launch with no floor. -/
 def scatterProbe (n : Nat) : List (String × UInt64 × List (String × UInt64)) :=
   let src32 : Float32^[n] := vecOf (fun i => (num i).toFloat32) n
   let dst32 : Float32^[7] := vecOf (fun i => (num (i + 100)).toFloat32) 7
@@ -151,14 +151,14 @@ def scatterProbe (n : Nat) : List (String × UInt64 × List (String × UInt64)) 
   let dst64 : Float64^[7] := vecOf (fun i => num (i + 100)) 7
   let h32 (t : Float32^[7]) : UInt64 := (List.finRange 7).foldl (fun h i => mixHash h t[i].toBits.toUInt64) 0
   let h64 (t : Float64^[7]) : UInt64 := (List.finRange 7).foldl (fun h i => mixHash h t[i].toBits) 0
-  let k32 (team : Nat) := Host.scatterAddAuto scatterRedN.host32 0 src32 (Layout.id h(n)) dst32 (toSeven n) fun _ => team
-  let k64 (team : Nat) := Host.scatterAddAuto scatterRedN.host64 0 src64 (Layout.id h(n)) dst64 (toSeven n) fun _ => team
+  let k32 := Host.scatterAddAuto 0 src32 (Layout.id h(n)) dst32 (toSeven n)
+  let k64 := Host.scatterAddAuto 0 src64 (Layout.id h(n)) dst64 (toSeven n)
   [(s!"Float32 scatter-add of {n}", h32 (ArrayType.tensorScatterAdd (Ks := Buffer Float32) src32 (Layout.id h(n)) dst32 (toSeven n)),
      [("instance", h32 (TensorScatterAddOps.tensorScatterAdd (Ks := Buffer Float32) src32 (Layout.id h(n)) dst32 (toSeven n))),
-      ("compiled", h32 (k32 1)), ("compiled, a team of 7", h32 (k32 7))]),
+      ("compiled", h32 k32)]),
    (s!"Float64 scatter-add of {n}", h64 (ArrayType.tensorScatterAdd (Ks := Buffer Float64) src64 (Layout.id h(n)) dst64 (toSeven n)),
      [("instance", h64 (TensorScatterAddOps.tensorScatterAdd (Ks := Buffer Float64) src64 (Layout.id h(n)) dst64 (toSeven n))),
-      ("compiled", h64 (k64 1)), ("compiled, a team of 7", h64 (k64 7))])]
+      ("compiled", h64 k64)])]
 
 /-! ### The tests -/
 
@@ -177,7 +177,7 @@ def exactInner (_ : Unit) : IO Outcome := do
   let badS := sc.flatMap fun (what, want, got) => (got.filter (·.2 != want)).map fun (g, _) => s!"{what}, {g}"
   let all := bad ++ badS
   if all.isEmpty then
-    return .holds s!"{gC32.length * 4} complex results and {sc.length * 3} scatter-adds equal to the generic loops"
+    return .holds s!"{gC32.length * 4} complex results and {sc.length * 2} scatter-adds equal to the generic loops"
   else return .refuted s!"not the generic instance's bits: {all}"
 
 /-- The inner test: the values of the real instances, reported. -/
@@ -197,14 +197,14 @@ def mk (loc name : String) (gap : Gap) (layer : Layer) (target : Target) (breaks
 
 /-- The inner tests, run by the tests below in processes of their own. -/
 def hidden : List Test := [
-  mk here% "inner/exact" Gaps.tuningTables .exactCore (target% KernelLang.Host.Compiled.trustedCall) none
+  mk here% "inner/exact" Gaps.tuningTables .exactCore (target% KernelLang.Host.Jit.launchWith) none
     "The complex instances and the ordered scatter-add against the generic instance, in this process." exactInner,
-  mk here% "inner/real" Gaps.tuningTables .lawful (target% KernelLang.Host.Compiled.trustedCall) none
+  mk here% "inner/real" Gaps.tuningTables .lawful (target% KernelLang.Host.Jit.launchWith) none
     "The values of the real instances in this process." realInner]
 
 def tests : List Test := [
   mk here% "two-settings/f64" Gaps.tuningTables .plumbing
-    (target% KernelLang.Host.Compiled.trustedCall) none
+    (target% KernelLang.Host.Jit.launchWith) none
     "Every method of TensorRingOps (Buffer Float64) Float64 and of Float32 (a sum and a dot of 1000 entries, axpy, \
     scal, mul, gemv and gemm of 24 x 24 x 24) in two processes: one whose NUMLEAN_TUNING_HOST sends every call to the \
     generic loop, one whose sends every call to the compiled kernels. Host.Tuning.current is one constant for the \
@@ -226,13 +226,13 @@ def tests : List Test := [
     (some ``Lemmas.instTensorRingOpsBufferComplex32_eq_code)
     "Every method of the complex instances (Complex32, Complex64; 1000 entries, 24 x 24 matrices) and of the compiled \
     kernels behind them called with no floor, and the ordered scatter-add of Float32 and Float64 (duplicates into 7 \
-    places; the instance, the compiled launch with no floor on one thread and on a team of 7), against NumLean's \
+    places; the instance, the compiled launch with no floor), against NumLean's \
     generic instance: they are attached by @[csimp] theorems that say they are it, so the bits must be equal. In \
     processes with the default settings, NUMLEAN_THREADS=1 and NUMLEAN_THREADS=7." fun _ => do
     return cases [("default", ← under "tuning/inner/exact" "default"), ("serial", ← under "tuning/inner/exact" "serial"),
       ("7 threads", ← under "tuning/inner/exact" "team")],
   mk here% "eval-vs-compiled" Gaps.tuningTables .plumbing
-    (target% KernelLang.Host.Compiled.trustedCall) none
+    (target% KernelLang.Host.Jit.launchWith) none
     "The dot product of 1000 entries and every method at Float64 and Complex32, computed by the interpreter of Lean \
     when this module was elaborated (atBuild%: the library's compiled code, through the precompiled shared library) \
     against the same in the runner." fun _ => do
@@ -294,8 +294,8 @@ def shared (_ : Unit) : IO Outcome := do
     (sharedChanged inst64 num Float.toBits).map ("Float64 " ++ ·) ++
     (sharedChanged instC32 cnum32 bits32c).map ("Complex32 " ++ ·) ++
     (sharedChanged instC64 cnum64 bits64c).map ("Complex64 " ++ ·) ++
-    (sharedChanged (Host.tensorRingOps Host.realCodes32) f32 b32).map ("Float32, compiled: " ++ ·) ++
-    (sharedChanged (Host.tensorRingOps Host.realCodes64) num Float.toBits).map ("Float64, compiled: " ++ ·) ++
+    (sharedChanged (Host.tensorRingOps32) f32 b32).map ("Float32, compiled: " ++ ·) ++
+    (sharedChanged (Host.tensorRingOps64) num Float.toBits).map ("Float64, compiled: " ++ ·) ++
     (sharedChanged Host.Cx.tensorRingOps32 cnum32 bits32c).map ("Complex32, compiled: " ++ ·) ++
     (sharedChanged Host.Cx.tensorRingOps64 cnum64 bits64c).map ("Complex64, compiled: " ++ ·)
   if bad.isEmpty then
@@ -303,8 +303,8 @@ def shared (_ : Unit) : IO Outcome := do
   else return .refuted s!"an operand still in use changed: {bad}"
 
 def tests : List Test := [
-  { name := "in-place/shared-operand", loc := here%, target := target% KernelLang.Host.Compiled.trustedCall,
-    breaks := some ``Host.Compiled.Lemmas.runAt_eq, layer := .plumbing, gap := Gaps.printedC,
+  { name := "in-place/shared-operand", loc := here%, target := target% KernelLang.Host.Jit.launchWith,
+    breaks := some ``Kernel.Lemmas.run_eq, layer := .plumbing, gap := Gaps.printedC,
     doc := "axpy, scal, mul and gemv (with beta) of the four host instances on an operand that the caller reads \
       again, by the instances and by the compiled kernels behind them with no floor: a compiled update writes into \
       the buffer of its operand only when it holds it alone, so the operand must keep its values.",

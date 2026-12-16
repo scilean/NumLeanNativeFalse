@@ -6,8 +6,7 @@ import NumLeanNativeFalse.Host.Powers
 
 * `device/powers/kernel`: `x[gid] ^ n` in a launched kernel: products for `n ≤ 3` (the same bits as on the host), the
   built-in `pow` of OpenCL above (`device/powers/kernel-pow`, a trusted function that is not the host's);
-* `device/powers/maps`: `v ^ 2`, `v ^ 3` in `Tensor.map`, `Tensor.cmap` on device tensors (the hand-written kernels,
-  `k_sq`, `k_cube`);
+* `device/powers/maps`: `v ^ 2`, `v ^ 3` in `Tensor.map` on device tensors (a launch of the kernel of the lambda);
 * `CLFloat32/powers`, `CLComplex32/powers`: powers of scalars that are on the device (the kernel `scalar_cpow`) against the
   host's, for `Nat` and `Int` exponents, with the laws `npow_two`, `npow_three` and `‖x‖₂²`;
 * `CLComplex32/powers/large-exponent`: exponents that are no machine integer for the Lean runtime;
@@ -32,7 +31,7 @@ def sq {m : Nat} (x : (CL Float32)^[m]) : (CL Float32)^[m] := x.map fun v => v ^
 def cube {m : Nat} (x : (CL Float32)^[m]) : (CL Float32)^[m] := x.map fun v => v ^ 3
 def mixed {m : Nat} (x : (CL Float32)^[m]) : (CL Float32)^[m] := x.map fun v => v ^ 0 + v ^ 1 * v ^ 2 - (v - v ^ 3) ^ 2
 def csq {m : Nat} (x : (CL Complex32)^[m]) : (CL Complex32)^[m] :=
-  x.cmap fun z => RCOps.make (RCOps.re z ^ 2 + RCOps.im z ^ 3) (RCOps.im z ^ 2)
+  x.map fun z => RCOps.make (RCOps.re z ^ 2 + RCOps.im z ^ 3) (RCOps.im z ^ 2)
 
 def arrC {m : Nat} (x : (CL Complex32)^[m]) : Array Float32 :=
   (arr (Tensor.toHost x : Complex32^[m])).flatMap fun z => #[z.re, z.im]
@@ -175,8 +174,8 @@ def tests : List Test := [
   mk here% "device/powers/kernel-pow" .plumbing Gaps.deviceFn (target% KernelLang.launchCL) (some ``KernelLang.KernelOps.launch_eq)
     "x[gid] ^ n for n = 4, 5, 7, 2^24 + 1 in a kernel on the device (the built-in pow of OpenCL) against the semantics (powf \
     of the host)." fun _ => return cases ([4, 5, 7, 2 ^ 24 + 1].map fun e => (s!"n = {e}", kernelOf e)),
-  mk here% "device/powers/maps" .exactCore Gaps.deviceText (trusted% CLKernel.exprC "prints the tree of a map for the device") none
-    "v ^ 2, v ^ 3 and a sum of small powers in Tensor.map, and powers of the real parts in Tensor.cmap, on device tensors, \
+  mk here% "device/powers/maps" .exactCore Gaps.deviceText (target% KernelLang.launchCL) (some ``Tensor.Lemmas.map_eq_ofFn)
+    "v ^ 2, v ^ 3 and a sum of small powers in Tensor.map, and powers of the real parts in Tensor.map, on device tensors, \
     against the same function of the host scalars." maps,
   mk here% "CLFloat32/powers" .exactCore Gaps.deviceScalar (target% NumLean.CLFloat32.pow) (some ``CLFloat32.toHost_npow)
     "x ^ n for Nat and Int exponents and ‖x‖₂² of device scalars (elements of a device tensor) against the host's, and the laws \

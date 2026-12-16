@@ -8,8 +8,7 @@ Every method of the device algebra is a function of NumLean's kernel language th
 real algebra `tensorRingOpsByLanes` (sums and dots by lanes, the matrix-vector product with the lanes chosen by
 the shape `Ops.gemvLanesD`, the register-blocked product and **the pipelined product `gemmPipe`** with the exact
 loads `Gemm.ExactOK` for blocks of 128 and 64), the complex algebra `Cx.tensorRingOpsLanes … (fused := true)` (the
-register-blocked complex product with **fused sums**, `cgemmRegBF`, `Cx.fusedDot`), the sum of a map by lanes with
-the tree at the loads (`Ops.mapSumByLanes`) and the fold of the maximum by segments (`Ops.mapMaxSeg2`). Its value is
+register-blocked complex product with **fused sums**, `cgemmRegBF`, `Cx.fusedDot`). Its value is
 fixed by the semantics in the model of the device scalars, which is the host's for `+ - *`, `fma` and comparisons.
 So the same function at `Float32` on the host must give the same bits as the launch on the device, whatever the order of its sums
 (gap `device-text`). On the host NumLean runs it by the JIT, whose C comes from the same printer as the OpenCL of the device: an error of
@@ -20,10 +19,9 @@ the interpreter of the kernel language (`interpreted`):
   100003 entries, `gemmNew` of `128³` and `64³` (pipelined), `256 x 128 x 64`, `130 x 66 x 33`, matrix-vector
   products of 3 to 1000 rows and 33 to 4097 columns) against the host;
 * `device/port/complex32`, `complex64`: the same for the complex algebra with fused sums;
-* `device/port/map-sum`: `x.mapSum f` (the instance: `Ops.mapSumByLanes (reduceGroups n)`) against the same on the
-  host;
-* `device/port/map-max`: `maxEntry`, `minEntry` (`Ops.mapMaxSeg2`, exactly the left fold because `ROps.max` is
-  associative on the device scalars: `CLFloat32.rmax_assoc`) on signed zeros, NaNs among zeros, subnormals and floats
+* `device/port/map-sum`: `x.mapSum f`, one launch of one work item since NumLeanOpenCL `68f3d3f`, against the left fold on the
+  host, which it is at every scalar;
+* `device/port/map-max`: `maxEntry`, `minEntry` (`Tensor.mapMax`, the same) on signed zeros, NaNs among zeros, subnormals and floats
   of every kind, from 1 to 10^6 + 3 entries, against the left fold on the host;
 * `device/port/cgemm-bound`: the fused complex product is promised only the rounding law of
   `LawfulRoundingComplexTensorRingOps` (`Ops.Lemmas.cgemmNewFused_error_le`); its error at products whose terms cancel,
@@ -100,24 +98,22 @@ def cx64 (_ : Unit) : Outcome :=
 
 /-! ### The sum of a map -/
 
-/-- `x.mapSum (fun v => v * v + 0.5)` on the device, and its value by the same function on the host. -/
+/-- `x.mapSum (fun v => v * v + 0.5)` on the device, and the left fold on the host, which it is. -/
 def mapSum32 (n : Nat) : Outcome :=
   let x : Float32^[n] := vecOf num32 n
   let xD : CLFloat32^[n] := Tensor.ofHost x
   let dev : Float32 := OpenCLType.toHost (xD.mapSum fun v => v * v + 0.5)
-  let k : MapExpr Float32 1 0 := .add (.mul (.var 0) (.var 0)) (.lit 0.5)
-  let host := (Ops.mapSumByLanes (reduceGroups OpenCL.Tuning.current.f32 n) k ![] x (Layout.id h(n)))[(0 : Fin 1)]
+  let host : Float32 := Fin.foldl n (fun s i => s + (x[i] * x[i] + 0.5)) 0
   if dev.toBits == host.toBits then .holds s!"{n}: {host}"
-  else .refuted s!"x.mapSum (v * v + 0.5) of {n} entries: device {show32 dev}, Ops.mapSumByLanes on the host {show32 host}"
+  else .refuted s!"x.mapSum (v * v + 0.5) of {n} entries: device {show32 dev}, the left fold on the host {show32 host}"
 
 def mapSum64 (n : Nat) : Outcome :=
   let x : Float^[n] := vecOf num n
   let xD : CLFloat64^[n] := Tensor.ofHost x
   let dev : Float := OpenCLType.toHost (xD.mapSum fun v => v * v + 0.5)
-  let k : MapExpr Float 1 0 := .add (.mul (.var 0) (.var 0)) (.lit 0.5)
-  let host := (Ops.mapSumByLanes (reduceGroups OpenCL.Tuning.current.f64 n) k ![] x (Layout.id h(n)))[(0 : Fin 1)]
+  let host : Float := Fin.foldl n (fun s i => s + (x[i] * x[i] + 0.5)) 0
   if dev.toBits == host.toBits then .holds s!"{n}: {host}"
-  else .refuted s!"x.mapSum (v * v + 0.5) of {n} entries: device {show64 dev}, Ops.mapSumByLanes on the host {show64 host}"
+  else .refuted s!"x.mapSum (v * v + 0.5) of {n} entries: device {show64 dev}, the left fold on the host {show64 host}"
 
 def mapSums (_ : Unit) : IO Outcome := do
     let r := [1, 1000, 32767, 32768, 32769, 200003].map fun n => (s!"Float32 {n}", mapSum32 n)
@@ -318,8 +314,7 @@ def hidden : List Test :=
   [inner "ring32" fun _ => return ring32 (),
    inner "ring64" fun _ => return ring64 (),
    inner "complex32" fun _ => return cx32 (),
-   inner "complex64" fun _ => return cx64 (),
-   inner "map-sum" mapSums]
+   inner "complex64" fun _ => return cx64 ()]
 
 def tests : List Test := [
   mk here% "ring32" .claimed Gaps.deviceText
@@ -338,17 +333,15 @@ def tests : List Test := [
   mk here% "complex64" .claimed Gaps.deviceText "The same for deviceCxLanes64 (Cx.tensorRingOpsLanes with the table of Complex64)."
     (target := trusted% KernelLang.deviceCxLanes64 "launches of generated kernels") fun _ => do
     if ← hasFp64 then interpreted "complex64" () else return .skipped "no fp64",
-  mk here% "map-sum" .claimed Gaps.deviceText
-    "x.mapSum (fun v => v * v + 0.5) on the device (Ops.mapSumByLanes with the tree at the loads, reduceGroups n \
-    groups) of 1 to 200003 entries, against Ops.mapSumByLanes at Float32 (Float64) on the host."
-    (target := trusted% CLKernel.Lemmas.tensorMapSum_eq32 "the value of the instance") (interpreted "map-sum"),
+  mk here% "map-sum" .exactCore Gaps.deviceText
+    "x.mapSum (fun v => v * v + 0.5) on the device (since NumLeanOpenCL 68f3d3f one launch of one work item) of 1 to 200003 entries, \
+    against the left fold on the host, which Tensor.mapSum is for every scalar."
+    (breaks := ``Tensor.Lemmas.mapSum_eq_foldl) mapSums,
   mk here% "map-max" .exactCore Gaps.deviceText
-    "maxEntry and minEntry on the device (Ops.mapMaxSeg2, the fold by segments, exactly the left fold because ROps.max \
-    is associative on the device scalars) of 1 to 10^6 + 3 entries of signed zeros, NaNs among signed zeros, \
+    "maxEntry and minEntry on the device (Tensor.mapMax, one launch of one work item since NumLeanOpenCL 68f3d3f) of 1 to 10^6 + 3 entries of signed zeros, NaNs among signed zeros, \
     subnormals among signed zeros (a device that flushes them compares them equal), floats of every kind and -inf, \
     against the left fold of ROps.max on the host."
-    (target := trusted% CLKernel.Lemmas.tensorMapMax_eq_foldl32 "the maximum by segments")
-    (breaks := ``CLKernel.Lemmas.tensorMapMax_eq_foldl32) fun _ => do
+    (breaks := ``Tensor.Lemmas.mapMax_eq_foldl) fun _ => do
     let fp64 ← hasFp64
     let bad := maxCases fp64
     return if bad.isEmpty then

@@ -24,8 +24,8 @@ def firstLine (cmd : String) (args : Array String) : IO String := do
     return ((text.splitOn "\n").headD "").trimAscii.toString
   catch _ => return ""
 
-/-- The features of the CPU that a launch may depend on: a kernel compiled with `wide := "avx512f"` runs its second
-build on a CPU that has it, and `-mfma` code needs FMA3. -/
+/-- The features of the CPU that a launch may depend on: the JIT compiles for `avx512f` or
+`avx2,fma` on a CPU that has it, and `-mfma` code needs FMA3. -/
 def cpuFeatures : IO (List String) := do
   try
     let text ← IO.FS.readFile "/proc/cpuinfo"
@@ -66,6 +66,7 @@ def hasDevice : IO Bool := do
   try return !(← NumLean.OpenCL.deviceNames).isEmpty catch _ => return false
 
 def environment : IO Json := do
+  let target ← NumLean.KernelLang.Host.Jit.theTarget
   let env (n : String) : IO Json := return Json.str ((← IO.getEnv n).getD "")
   let devices ← try NumLean.OpenCL.deviceNames catch _ => pure #[]
   let info ← if ← hasDevice then deviceInfo else pure "no OpenCL device (NATIVEFALSE_NO_DEVICE)"
@@ -95,7 +96,7 @@ def environment : IO Json := do
       ("LEAN_CC", ← env "LEAN_CC"),
       ("flags", compileFlags),
       -- whether the JIT compiles in this process, and for which CPU
-      ("jit", if NumLeanNativeFalse.jitWorks () then s!"compiles, target \"{NumLean.KernelLang.Host.Jit.theTarget ()}\"" else "does not compile"),
+      ("jit", if NumLeanNativeFalse.jitWorks () then s!"compiles, target \"{target}\"" else "does not compile"),
       -- the JIT: its compiler when it is not the one NumLean finds, its target, the threads of a launch
       ("NUMLEAN_JIT", ← env "NUMLEAN_JIT"),
       ("NUMLEAN_CC", ← env "NUMLEAN_CC"),

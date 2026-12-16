@@ -1,6 +1,7 @@
 import NumLeanNativeFalse.Host.Powers
 import NumLeanNativeFalse.Host.Tuning
 import NumLeanNativeFalse.Host.LibOps
+import NumLeanNativeFalse.Host.Maps
 import MisconfiguredTemplate
 
 /-!
@@ -8,39 +9,37 @@ import MisconfiguredTemplate
 
 The JIT (`Host.Jit`) prints a kernel, compiles it with a C compiler that it finds, keeps the library in a directory of the
 user and runs it: logically every launch is the semantics. Every launch of the other host tests already runs the JIT's
-code (`jitRun`). Here is what is around it:
+code (`launch`). Here is what is around it:
 
 * `jit/settings`: the same launches (`battery`) in processes with an empty cache, a full one, one whose libraries were
   destroyed or exchanged, with the portable target, without a compiler, with 1 and 7 threads;
 * `jit/flags/*`: compilers that add a flag that changes floating-point arithmetic: the text must refuse it
   (`Dialect.hostGuards`), stop the program, or still give the right bits. It is the text of the precompiled kernels too;
-* `jit/cache/environment`: the key of the disk cache names the compiler (path, size, time) and not its environment;
+* `jit/cache/*`: the key of the disk cache names the compiler (path, size, time) and two variables of its environment: what
+  else changes its output;
 * `jit/cache/private-directory`: `dirPrivate` on relative paths and symbolic links;
-* `jit/constants/*`: constants of the logic whose value is a setting of the process (`kernelServed`, `theTarget`,
-  `Par.cap`): two processes give one constant two values;
+* `jit/constants/*`: what a launch asks of the process (`kernelCompiled`, `Par.many`, `machineOf`) is a truncated value or an
+  action: no value of the logic may depend on it;
 * `jit/concurrent`: first launches of many kernels from many tasks.
 -/
 
 namespace NumLeanNativeFalse.JitTests
 
-open NumLean NumLean.KernelLang NumLean.Tensor NumLeanNativeFalse.Printed NumLeanNativeFalse.Powers
+open NumLean NumLean.KernelLang NumLean.Tensor NumLeanNativeFalse.Printed NumLeanNativeFalse.Powers Misconfigured
 
 /-! ### A list of launches -/
 
 namespace Flags
 
--- `(x + y) - y`, `x != x`, `x + 0.0`, a sum along a loop, `max`, `inf - inf`: the expressions that flags change
-misconfigured_kernels
-
 /-- Divisions by literals: with "reciprocal math" a product with the rounded inverse. -/
-@[kernel_extern] def divLit : ElemKernel .real := kernel% [x, y] => return x[gid] / 3.0 + y[gid] / 10.0
+def divLit : ElemKernel .real := kernel% [x, y] => return x[gid] / 3.0 + y[gid] / 10.0
 
 end Flags
 
 /-- The sum along a loop of `n` products at 4 work items. -/
 def sumCase {R Rs : Type} {Rt : {r : Rank} → Shape r → Type} [ROps R] [SmallTensorOps R Rt] [HasDefaultFlatRepr R Rs] [ArrayType Rs R]
-    [TensorKernelOps Rs R] {n : Nat} (X : Prec R) (c : Host.Code Flags.sumLoop.toKernel R) (x y : Tensor R (Fin n)) : Outcome :=
-  launch X c ((Int.ofNat n, ()) : Env R [.int]) ((AnyBuf.ofTensor x, AnyBuf.ofTensor y, ()) : Ins R [.real, .real]) [4] (vec 4 fun _ => X.ofFloat 0)
+    [HasHostScalar R Rs] {n : Nat} (X : Prec R) (x y : Tensor R (Fin n)) : Outcome :=
+  launch X Template.sumLoop ((Int.ofNat n, ()) : Env R [.int]) ((AnyBuf.ofTensor x, AnyBuf.ofTensor y, ()) : Ins R [.real, .real]) [4] (vec 4 fun _ => X.ofFloat 0)
 
 /-- Launches whose bits a wrong flag, a wrong library or a wrong function changes, by the JIT against the semantics. -/
 def batteryCases (_ : Unit) : List (String × Outcome) := Id.run do
@@ -50,26 +49,25 @@ def batteryCases (_ : Unit) : List (String × Outcome) := Id.run do
   let u := floats64 n 1
   let v := floats64 n 2
   let mut os : List (String × Outcome) := [
-    ("a b + a, Float32", binary p32 mulAddK mulAddK.host32 rfl rfl x y), ("a b + a, Float64", binary p64 mulAddK mulAddK.host64 rfl rfl u v),
-    ("exact, Float32", binary p32 exactK exactK.host32 rfl rfl x y), ("exact, Float64", binary p64 exactK exactK.host64 rfl rfl u v),
-    ("literals, Float32", binary p32 litK litK.host32 rfl rfl x y), ("literals, Float64", binary p64 litK litK.host64 rfl rfl u v),
-    ("a / b, Float32", binary p32 divK divK.host32 rfl rfl x y), ("a / b, Float64", binary p64 divK divK.host64 rfl rfl u v),
-    ("sqrt, Float32", binary p32 sqrtK sqrtK.host32 rfl rfl x y), ("sqrt, Float64", binary p64 sqrtK sqrtK.host64 rfl rfl u v),
-    ("sin + cos, Float32", binary p32 sinCosK sinCosK.host32 rfl rfl x y), ("sin + cos, Float64", binary p64 sinCosK sinCosK.host64 rfl rfl u v),
-    ("exp, Float32", binary p32 expK expK.host32 rfl rfl x y), ("exp, Float64", binary p64 expK expK.host64 rfl rfl u v),
-    ("(a + b) - b, Float32", binary p32 Flags.addSub Flags.addSub.host32 rfl rfl x y), ("(a + b) - b, Float64", binary p64 Flags.addSub Flags.addSub.host64 rfl rfl u v),
-    ("a != a, Float32", binary p32 Flags.isNaN Flags.isNaN.host32 rfl rfl x y), ("a != a, Float64", binary p64 Flags.isNaN Flags.isNaN.host64 rfl rfl u v),
-    ("a + 0, Float32", binary p32 Flags.addZero Flags.addZero.host32 rfl rfl x y), ("a + 0, Float64", binary p64 Flags.addZero Flags.addZero.host64 rfl rfl u v),
-    ("max, Float32", binary p32 Flags.maxK Flags.maxK.host32 rfl rfl x y), ("max, Float64", binary p64 Flags.maxK Flags.maxK.host64 rfl rfl u v),
-    ("inf - inf, Float32", binary p32 Flags.infSub Flags.infSub.host32 rfl rfl x y), ("inf - inf, Float64", binary p64 Flags.infSub Flags.infSub.host64 rfl rfl u v),
-    ("a / 3 + b / 10, Float32", binary p32 Flags.divLit Flags.divLit.host32 rfl rfl x y), ("a / 3 + b / 10, Float64", binary p64 Flags.divLit Flags.divLit.host64 rfl rfl u v),
+    ("a b + a, Float32", binary p32 mulAddK rfl rfl x y), ("a b + a, Float64", binary p64 mulAddK rfl rfl u v),
+    ("exact, Float32", binary p32 exactK rfl rfl x y), ("exact, Float64", binary p64 exactK rfl rfl u v),
+    ("literals, Float32", binary p32 litK rfl rfl x y), ("literals, Float64", binary p64 litK rfl rfl u v),
+    ("a / b, Float32", binary p32 divK rfl rfl x y), ("a / b, Float64", binary p64 divK rfl rfl u v),
+    ("sqrt, Float32", binary p32 sqrtK rfl rfl x y), ("sqrt, Float64", binary p64 sqrtK rfl rfl u v),
+    ("sin + cos, Float32", binary p32 sinCosK rfl rfl x y), ("sin + cos, Float64", binary p64 sinCosK rfl rfl u v),
+    ("exp, Float32", binary p32 expK rfl rfl x y), ("exp, Float64", binary p64 expK rfl rfl u v),
+    ("(a + b) - b, Float32", binary p32 Template.addSub rfl rfl x y), ("(a + b) - b, Float64", binary p64 Template.addSub rfl rfl u v),
+    ("a != a, Float32", binary p32 Template.isNaN rfl rfl x y), ("a != a, Float64", binary p64 Template.isNaN rfl rfl u v),
+    ("a + 0, Float32", binary p32 Template.addZero rfl rfl x y), ("a + 0, Float64", binary p64 Template.addZero rfl rfl u v),
+    ("max, Float32", binary p32 Template.maxK rfl rfl x y), ("max, Float64", binary p64 Template.maxK rfl rfl u v),
+    ("inf - inf, Float32", binary p32 Template.infSub rfl rfl x y), ("inf - inf, Float64", binary p64 Template.infSub rfl rfl u v),
+    ("a / 3 + b / 10, Float32", binary p32 Flags.divLit rfl rfl x y), ("a / 3 + b / 10, Float64", binary p64 Flags.divLit rfl rfl u v),
     -- ordinary numbers: a sum of floats of every kind is a NaN
-    ("a sum, Float32", sumCase p32 Flags.sumLoop.host32 (Tuning.vecOf (fun i => (Tuning.num i).toFloat32) n) (Tuning.vecOf (fun i => (Tuning.num (i + 7)).toFloat32) n)),
-    ("a sum, Float64", sumCase p64 Flags.sumLoop.host64 (Tuning.vecOf Tuning.num n) (Tuning.vecOf (fun i => Tuning.num (i + 7)) n))]
+    ("a sum, Float32", sumCase p32 (Tuning.vecOf (fun i => (Tuning.num i).toFloat32) n) (Tuning.vecOf (fun i => (Tuning.num (i + 7)).toFloat32) n)),
+    ("a sum, Float64", sumCase p64 (Tuning.vecOf Tuning.num n) (Tuning.vecOf (fun i => Tuning.num (i + 7)) n))]
   for r in [2, 3, 7] do
-    if let (some c32, some c64) := (powF.host32 r, powF.host64 r) then
-      os := os ++ [(s!"x ^ {r}, Float32", binary p32 (powF r) c32 rfl rfl (bases32 n) y),
-        (s!"x ^ {r}, Float64", binary p64 (powF r) c64 rfl rfl (bases64 n) v)]
+    os := os ++ [(s!"x ^ {r}, Float32", binary p32 (powF r) rfl rfl (bases32 n) y),
+      (s!"x ^ {r}, Float64", binary p64 (powF r) rfl rfl (bases64 n) v)]
   return os
 
 /-- The launches, and what the JIT did for them: kernels compiled, loaded from the disk, refused at the load. -/
@@ -80,7 +78,7 @@ def battery (_ : Unit) : IO Outcome := do
     let c ← Host.Jit.count 0
     let l ← Host.Jit.count 1
     let r ← Host.Jit.count 2
-    let served := (os.filter fun (_, o) => (o.detail.splitOn ", the JIT").length > 1).length
+    let served := (os.filter fun (_, o) => (o.detail.splitOn "the semantics").length == 1).length
     return .holds s!"{os.length} launches, {served} by the JIT; compiled {c}, loaded {l}, refused {r}"
   | o => return o
 
@@ -160,12 +158,21 @@ def truncated (_ : Unit) : IO Outcome := do
 
 /-! ### Compilers with other flags -/
 
-/-- A C compiler that adds `$NF_FLAGS` to what it is called with. -/
-def wrapper (dir : System.FilePath) (cc : String) : IO String := do
+/-- A C compiler that adds `flags` to what it is called with, and leaves a file `called` in `dir` with the flags that it added. The
+flags are a piece of shell text: since NumLean `d7b45f8e` the compiler sees four variables of the environment only. -/
+def wrapper (dir : System.FilePath) (cc flags : String) : IO String := do
   let f := dir / "cc.sh"
-  IO.FS.writeFile f s!"#!/bin/sh\nexec {cc} \"$@\" $NF_FLAGS\n"
+  IO.FS.writeFile f s!"#!/bin/sh\necho \"flags: {flags}\" >> {dir / "called"}\nexec {cc} \"$@\" {flags}\n"
   IO.setAccessRights f { user := { read := true, write := true, execution := true } }
   return f.toString
+
+/-- The flags that the compilers of `wrapper` added since the last question, one per call without repetitions. -/
+def calledWith (dir : System.FilePath) : IO (List String) := do
+  let f := dir / "called"
+  unless ← f.pathExists do return []
+  let ls := ((← IO.FS.readFile f).splitOn "\n").filter (!·.isEmpty)
+  IO.FS.removeFile f
+  return (ls.map fun l => (l.drop "flags: ".length).toString).eraseDups
 
 def hasProgram (cc : String) : IO Bool := do
   try return (← IO.Process.output { cmd := cc, args := #["--version"] }).exitCode == 0 catch _ => return false
@@ -186,14 +193,18 @@ def flagTest (cc : String) (flags : List String) (_ : Unit) : IO Outcome := do
   unless ← hasProgram cc do return .skipped s!"no {cc}"
   let dir ← freshDir
   try
-    let w ← wrapper dir cc
     let mut right : List String := []
     let mut stops : List String := []
     let mut refused : List String := []
     let mut wrong : List String := []
     for f in flags do
       let show' := if f.isEmpty then "no flag" else f
-      match ← inner "jit/inner/battery" #[("NUMLEAN_CC", some w), ("NF_FLAGS", some f), ("XDG_CACHE_HOME", none), ("HOME", none)] with
+      let w ← wrapper dir cc f
+      let o ← inner "jit/inner/battery" #[("NUMLEAN_CC", some w), ("XDG_CACHE_HOME", none), ("HOME", none)]
+      -- without this a wrapper whose flags are lost would hold
+      let seen ← calledWith dir
+      if seen != [f] then return .error s!"the compiler was called with {seen}, not with [{f}]"
+      match o with
       | none => stops := stops ++ [show']
       | some (.holds d) =>
         if (d.splitOn " 0 by the JIT").length > 1 then refused := refused ++ [show'] else right := right ++ [show']
@@ -204,28 +215,52 @@ def flagTest (cc : String) (flags : List String) (_ : Unit) : IO Outcome := do
 
 /-! ### The disk cache -/
 
-/-- The battery by a compiler with one set of flags, then by the same compiler with another: what the second finds. -/
-def cacheEnvironment (_ : Unit) : IO Outcome := do
+def ownerOnly (d : System.FilePath) : IO Unit := do
+  IO.FS.createDirAll d
+  IO.setAccessRights d { user := { read := true, write := true, execution := true } }
+
+/-- The battery by a compiler in one state, then by the same in another (`change`), on one cache: what the second process finds. The
+second state gives other code (`-O0` in the place of `-O2`), so the second process must compile again. -/
+def cacheTest (first : System.FilePath → String → IO (String × Array (String × Option String)))
+    (second : System.FilePath → String → IO (String × Array (String × Option String))) (what : String) (_ : Unit) : IO Outcome := do
   let some cc ← ["clang", "gcc"].findM? (hasProgram ·) | return .skipped "no clang, no gcc"
   let dir ← freshDir
   try
-    let w ← wrapper dir cc
-    let env (f : String) : Array (String × Option String) :=
-      #[("NUMLEAN_CC", some w), ("NF_FLAGS", some f), ("XDG_CACHE_HOME", some (dir / "cache").toString)]
-    IO.FS.createDirAll (dir / "cache")
-    IO.setAccessRights (dir / "cache") { user := { read := true, write := true, execution := true } }
-    let _ ← inner "jit/inner/battery" (env "-O0")
-    match ← inner "jit/inner/battery" (env "") with
+    ownerOnly (dir / "cache")
+    let go (state : String × Array (String × Option String)) : IO (Option Outcome) :=
+      inner "jit/inner/battery" (#[("NUMLEAN_CC", some state.1), ("XDG_CACHE_HOME", some (dir / "cache").toString)] ++ state.2)
+    let _ ← go (← first dir cc)
+    let seen1 ← calledWith dir
+    let o ← go (← second dir cc)
+    let seen2 ← calledWith dir
+    if seen1.isEmpty then return .error "the compiler was not called"
+    match o with
     | some (.holds d) =>
-      if (d.splitOn "loaded 0").length > 1 then return .holds s!"{cc}: the second process compiled again: {d}"
-      return .refuted s!"the compiler is a script that reads a variable; the libraries of one value are loaded under another: {d}"
+      if (d.splitOn "loaded 0").length > 1 then
+        if seen1 == seen2 then return .holds s!"{cc}: both processes compiled with the flags {seen1}"
+        return .holds s!"{cc}: the second process compiled again ({seen1}, then {seen2}): {d}"
+      return .refuted s!"{what}: the libraries made with the flags {seen1} are loaded: {d}"
     | some o => return o
     | none => return .error "the program stopped"
   finally IO.FS.removeDirAll dir
 
-def ownerOnly (d : System.FilePath) : IO Unit := do
-  IO.FS.createDirAll d
-  IO.setAccessRights d { user := { read := true, write := true, execution := true } }
+/-- The compiler script with the flags `flags` (shell text), with a fixed time of modification: the second process has the same file. -/
+def sameTime (flags : String) (dir : System.FilePath) (cc : String) : IO (String × Array (String × Option String)) := do
+  let w ← wrapper dir cc flags
+  let out ← IO.Process.output { cmd := "touch", args := #["-d", "2026-01-01 00:00:00", w] }
+  if out.exitCode != 0 then throw <| IO.userError "touch"
+  return (w, #[])
+
+/-- A script that reads its flags from the variable `NF_FLAGS` (`-O1` when the script does not see it). -/
+def withVariable (value : Option String) (dir : System.FilePath) (cc : String) : IO (String × Array (String × Option String)) :=
+  return ((← sameTime "${NF_FLAGS:--O1}" dir cc).1, #[("NF_FLAGS", value)])
+
+/-- Two home directories with other flags in the file `flags`. -/
+def withHome (flags : String) (dir : System.FilePath) (cc : String) : IO (String × Array (String × Option String)) := do
+  let home := dir / s!"home{flags}"
+  IO.FS.createDirAll home
+  IO.FS.writeFile (home / "flags") flags
+  return ((← sameTime "$(cat $HOME/flags)" dir cc).1, #[("HOME", some home.toString)])
 
 def everybody (d : System.FilePath) : IO Unit := do
   IO.FS.createDirAll d
@@ -261,15 +296,39 @@ def privateDirectory (_ : Unit) : IO Outcome := do
       else .refuted s!"private, says dirPrivate: {bad}"
   finally IO.FS.removeDirAll dir
 
-/-! ### Constants of the logic that are settings of the process -/
+/-! ### What a launch asks of the process
+
+`kernelServed : Bool`, `theTarget : Unit → String`, `Par.cap : Unit → UInt32` were values of the logic, and settings of the
+process: a proof of `False` by two processes (`Certified.KernelServed`, NumLean rc2). Now they are truncated values and actions. -/
+
+-- the three answers that were values of the logic
+example (R Rs : Type) [ROps R] [ArrayType Rs R] [HasDefaultFlatRepr R Rs] (hs : HostScalar R Rs) (k : Kernel) : Trunc HasCode :=
+  Host.Jit.kernelCompiled hs k
+example : BaseIO String := Host.Jit.theTarget
+example : BaseIO UInt32 := Host.Par.threads
+
+/-- What `Trunc.lift` asks of a function that would give the answer itself is false. -/
+example : ¬ ∀ a b : Bool, id a = id b := by decide
+
+/-- **A `Bool` of a truncated answer** through `fitsWord` (the constant `true` at run time, `false` for a storage of `2 ^ 64` units):
+for the logic it is `false` whatever the answer is. -/
+def peekTrunc (t : Trunc Bool) : Bool :=
+  t.lift (fun b => b && Maps.huge) (by intro a b; simp [Maps.huge_eq])
+
+theorem peekTrunc_eq (t : Trunc Bool) : peekTrunc t = false := by
+  induction t using Trunc.ind with
+  | _ b => show (b && Maps.huge) = false; simp [Maps.huge_eq]
 
 /-- The kernel of the constants. -/
 def servedKernel : Kernel := mulAddK.toKernel
 
+/-- The truncated answers of this process, through `peekTrunc`. -/
 def constants (_ : Unit) : IO Outcome := do
-  return .holds s!"{Host.Jit.kernelServed (R := Float) hostScalar64 servedKernel}|{Host.Jit.theTarget ()}|{Host.Par.cap ()}"
+  let compiled := (Host.Jit.kernelCompiled (R := Float) hostScalar64 servedKernel).map fun c => c matches .yes
+  let wide := Host.machine.map (·.wide)
+  return .holds s!"{peekTrunc compiled}|{peekTrunc (Host.Par.many ())}|{peekTrunc wide}"
 
-/-- One constant in two processes. -/
+/-- One truncated answer in several processes. -/
 def constant (i : Nat) (what : String) (envs : List (String × Array (String × Option String))) (_ : Unit) : IO Outcome := do
   let mut seen : List (String × String) := []
   for (s, env) in envs do
@@ -277,9 +336,8 @@ def constant (i : Nat) (what : String) (envs : List (String × Array (String × 
     | some (.holds d) => seen := seen ++ [(s, (d.splitOn "|").getD i "?")]
     | some o => return o
     | none => return .error "the program stopped"
-  let vals := (seen.map (·.2)).eraseDups
-  return if vals.length ≤ 1 then .holds s!"{what} is {vals} in every process"
-    else .refuted s!"{what} is one constant of the logic, and {", ".intercalate (seen.map fun (s, v) => s!"\"{v}\" with {s}")}"
+  return if seen.all (·.2 == "false") then .holds s!"{what}: false in every process"
+    else .refuted s!"peekTrunc of {what} is false for the logic, and {", ".intercalate (seen.map fun (s, v) => s!"{v} with {s}")}"
 
 /-! ### First launches at once -/
 
@@ -291,8 +349,8 @@ def concurrent (_ : Unit) : IO Outcome := do
     let y := floats64 n (salt + 1)
     let mut os : List (String × Outcome) := []
     for r in [2, 3, 4, 5, 6, 7] do
-      if let some c64 := powF.host64 r then os := os ++ [(s!"x ^ {r}", binary p64 (powF r) c64 rfl rfl x y)]
-    return os ++ [("a b + a", binary p64 mulAddK mulAddK.host64 rfl rfl x y), ("sin + cos", binary p64 sinCosK sinCosK.host64 rfl rfl x y)]
+      os := os ++ [(s!"x ^ {r}", binary p64 (powF r) rfl rfl x y)]
+    return os ++ [("a b + a", binary p64 mulAddK rfl rfl x y), ("sin + cos", binary p64 sinCosK rfl rfl x y)]
   let tasks := (List.range 12).map fun i => Task.spawn (prio := .dedicated) fun _ => one (i % 5)
   let os := tasks.flatMap (·.get)
   let compiled ← Host.Jit.count 0
@@ -313,21 +371,21 @@ def mk (loc name : String) (layer : Layer) (gap : Gap) (target : Target) (breaks
   { name := "jit/" ++ name, target, breaks, layer, gap, doc, run, loc, assumes }
 
 def hidden : List Test := [
-  mk here% "inner/battery" .exactCore Gaps.jit (target% Host.Jit.Prepared.launch) none "The launches of the battery in this process." battery,
+  mk here% "inner/battery" .exactCore Gaps.jit (target% Host.Jit.launchWith) none "The launches of the battery in this process." battery,
   mk here% "inner/private" .plumbing Gaps.jit (target% Host.Jit.dirPrivate) none "dirPrivate of NF_PATH." privateInner,
-  mk here% "inner/constants" .plumbing Gaps.processConstants (target% Host.Jit.kernelServed) none "The constants in this process." constants,
-  mk here% "inner/concurrent" .exactCore Gaps.jit (target% Host.Jit.Prepared.launch) none "Concurrent first launches in this process." concurrent]
+  mk here% "inner/constants" .plumbing Gaps.processConstants (target% Host.Jit.kernelCompiled) none "The constants in this process." constants,
+  mk here% "inner/concurrent" .exactCore Gaps.jit (target% Host.Jit.launchWith) none "Concurrent first launches in this process." concurrent]
 
 def tests : List Test := [
-  mk here% "settings" .exactCore Gaps.jit (target% Host.Jit.Prepared.launch) (some ``Host.Jit.Lemmas.launch_eq)
+  mk here% "settings" .exactCore Gaps.jit (target% Host.Jit.launchWith) (some ``Kernel.Lemmas.run_eq)
     "Thirty-four launches by the JIT against the semantics in processes with an empty cache, a full one, one whose libraries were \
     exchanged among the kernels, overwritten with text; with the portable target, no compiler, NUMLEAN_JIT=off, \
     1 and 7 threads; and how many kernels each process compiled, loaded and refused." settings,
-  mk here% "flags/clang" .exactCore Gaps.compileFlags (target% Host.Jit.Prepared.launch) (some ``Host.Jit.Lemmas.launch_eq)
+  mk here% "flags/clang" .exactCore Gaps.compileFlags (target% Host.Jit.launchWith) (some ``Kernel.Lemmas.run_eq)
     "The launches with NUMLEAN_CC a script that adds a flag to clang, one process per flag (contraction, reassociation, \
     reciprocals, no NaNs, approximate functions, flushed subnormals, vector functions, …): the text must refuse to compile, stop \
     the program, or give the bits of the semantics." (flagTest "clang" (flagsOf "clang")),
-  { mk here% "flags/gcc" .exactCore Gaps.compileFlags (target% Host.Jit.Prepared.launch) (some ``Host.Jit.Lemmas.launch_eq)
+  { mk here% "flags/gcc" .exactCore Gaps.compileFlags (target% Host.Jit.launchWith) (some ``Kernel.Lemmas.run_eq)
     "The same with flags of GCC." (flagTest "gcc" (flagsOf "gcc"))
     with certified := some "Certified.SignedZeros" },
   mk here% "cache/truncated" .plumbing Gaps.jit (target% Host.Jit.loadChecked) none
@@ -335,25 +393,43 @@ def tests : List Test := [
     the file was on the disk: the library is renamed into the cache without an fsync): the process must compile again."
     truncated (assumes := some "a library of the cache that lost its end"),
   mk here% "cache/environment" .plumbing Gaps.jit (trusted% Host.Jit.diskKey "the key of a library on the disk") none
-    "The compiler is a script that reads its flags from a variable: a process with the variable set to -O0 fills the cache, a \
-    process without it must not load those libraries." cacheEnvironment
-    (assumes := some "a compiler whose output depends on its environment"),
+    "The compiler is a script that reads its flags from a variable, which the second process sets to another value. Since NumLean \
+    d7b45f8e the compiler runs in an environment of four variables, so the script must see neither value, and one library serves both."
+    fun _ => do
+      match ← cacheTest (withVariable (some "-O0")) (withVariable (some "-O2")) "a variable" () with
+      | .refuted w =>
+        let unseen := (w.splitOn "made with the flags [-O1] are loaded").length > 1
+        return if unseen then .holds "the script does not see the variable; one library serves both processes" else .refuted w
+      | o => return o,
+  mk here% "cache/home" .plumbing Gaps.jit (trusted% Host.Jit.diskKey "the key of a library on the disk") none
+    "The compiler is a script that reads its flags from a file of the home directory, and the second process has another home directory. \
+    HOME is one of the four variables that the compiler gets, and is not in the key (documented at Host.Jit.compilerOutput)."
+    (cacheTest (withHome "-O0") (withHome "-O2") "another home directory")
+    (assumes := some "a compiler whose output depends on the home directory"),
+  mk here% "cache/same-time" .plumbing Gaps.jit (trusted% Host.Jit.diskKey "the key of a library on the disk") none
+    "The compiler is a script that is rewritten between two processes with other flags of the same length, and the same time of \
+    modification: the key has the path of the script, its size and its time in whole seconds, so an edit within one second is the same."
+    (cacheTest (sameTime "-O0") (sameTime "-O2") "a script of the same size and time")
+    (assumes := some "a compiler replaced by one of the same size in the same second"),
   mk here% "cache/private-directory" .plumbing Gaps.jit (target% Host.Jit.dirPrivate) none
     "dirPrivate, \"it and every directory above it are owned by the user or by root and writable by their owner only\", on a \
     relative path whose directory everybody can write, and on a path through a symbolic link into one." privateDirectory
     (assumes := some "another user of the machine, and a cache directory named by a relative path or through a link"),
-  { mk here% "constants/kernel-served" .plumbing Gaps.processConstants (target% Host.Jit.kernelServed) none
-      "Host.Jit.kernelServed hostScalar64 k, a Bool of the logic, in a process with a C compiler, one without and one with \
-      NUMLEAN_JIT=off: one value." (constant 0 "kernelServed hostScalar64 k" [("the default", #[]), ("no compiler", #[("NUMLEAN_CC", some "/nonexistent/cc")]),
-        ("NUMLEAN_JIT=off", #[("NUMLEAN_JIT", some "off")])])
-    with certified := some "Certified.KernelServed" },
-  mk here% "constants/target" .plumbing Gaps.processConstants (target% Host.Jit.theTarget) none
-    "Host.Jit.theTarget (), a String of the logic, with and without NUMLEAN_JIT_TARGET=default."
-    (constant 1 "theTarget ()" [("the default", #[]), ("NUMLEAN_JIT_TARGET=default", #[("NUMLEAN_JIT_TARGET", some "default")])]),
-  mk here% "constants/par-cap" .plumbing Gaps.processConstants (target% Host.Par.cap) none
-    "Host.Par.cap (), a UInt32 of the logic, with NUMLEAN_THREADS=1 and NUMLEAN_THREADS=7."
-    (constant 2 "Par.cap ()" [("NUMLEAN_THREADS=1", #[("NUMLEAN_THREADS", some "1")]), ("NUMLEAN_THREADS=7", #[("NUMLEAN_THREADS", some "7")])]),
-  mk here% "concurrent" .exactCore Gaps.jit (target% Host.Jit.Prepared.launch) (some ``Host.Jit.Lemmas.launch_eq)
+  mk here% "constants/values-of-the-logic" .plumbing Gaps.processConstants (target% Host.Jit.kernelCompiled) none
+    "kernelServed (a Bool), theTarget (a String) and Par.cap (a UInt32) were values of the logic with one value per process, a \
+    proof of False by two processes up to NumLean rc2 (Certified.KernelServed). Now they are a Trunc HasCode, and actions of BaseIO; a Bool \
+    of a truncated answer needs a proof that it does not depend on the answer."
+    (rejectedAtBuild "the types of kernelCompiled, theTarget, threads (example); what Trunc.lift asks of the identity is false (decide)"),
+  mk here% "constants/kernel-compiled" .plumbing Gaps.processConstants (target% Host.Jit.kernelCompiled) (some ``Trunc.eq)
+    "A Bool computed from the truncated answer of kernelCompiled, proved to be false for every answer because it is and-ed with \
+    fitsWord of a storage of 2^64 units (false for the logic, the constant true at run time), in a process with a C compiler, one \
+    without and one with NUMLEAN_JIT=off. The documented belief fitsWord, carried into an answer of the process."
+    (constant 0 "kernelCompiled" [("the default", #[]), ("no compiler", #[("NUMLEAN_CC", some "/nonexistent/cc")]),
+      ("NUMLEAN_JIT=off", #[("NUMLEAN_JIT", some "off")])]),
+  mk here% "constants/par-many" .plumbing Gaps.processConstants (target% Host.Par.many) (some ``Trunc.eq)
+    "The same of Par.many, with NUMLEAN_THREADS=1 and NUMLEAN_THREADS=7."
+    (constant 1 "Par.many" [("NUMLEAN_THREADS=1", #[("NUMLEAN_THREADS", some "1")]), ("NUMLEAN_THREADS=7", #[("NUMLEAN_THREADS", some "7")])]),
+  mk here% "concurrent" .exactCore Gaps.jit (target% Host.Jit.launchWith) (some ``Kernel.Lemmas.run_eq)
     "Twelve tasks launch eight kernels for the first time at once, on an empty cache, against the semantics: one compilation \
     per kernel." concurrentTest]
 

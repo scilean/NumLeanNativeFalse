@@ -4,25 +4,21 @@ import NumLeanNativeFalse.Host.Fuzz
 import NumLeanNativeFalse.Storage
 
 /-!
-# Element-wise maps compiled at the call site, the compiled folds of the maximum, fresh outputs
+# Element-wise maps, the fold of the maximum, fresh outputs
 
-NumLean `914bfce7` compiles the tree of the lambda of `Tensor.map`, `zipWith`, `cmap`, `czipWith` at its call site
-(`map_code`: `@[kernel_extern]` on the family `d.map_<i>`, found through the registry `Host.HasFamilyCode`), and folds
-`maxEntry`, `minEntry` at `Float32`, `Float64` with kernels of the library (`Host/MapMax.lean`). The dispatch is the
-tuning table of the process (`map`, `zip`, `mapMax`): from its floor on the compiled code, NumLean's loop below.
-Every one is proved to be exactly the Lean function (`Host.Lemmas.toVector_mapRunFn₁`, the left fold of
-`ROps.max`), so the bits must not move with the table:
+`Tensor.map`, `zipWith` are a Lean loop below `KernelOps.loopBelow` entries and one launch from there on, of the kernel that
+`compile_map` finds for the lambda (NumLean `f583e7ad`); `mapMax` (so `maxEntry`, `minEntry`) likewise. Every one is proved to be
+exactly the Lean function, so the bits must not move with the size, the threads or the JIT:
 
 * `maps/*`: maps and zips of every constructor of the tree at `Float64`, `Float32`, `Complex64`, `Complex32`, on
   floats of every kind (random bit patterns, NaNs, infinities, subnormals, signed zeros), against `Tensor.ofFn` of
-  the same lambda, under the default table, one that sends every call to the compiled code and one that sends every
-  call to NumLean's loops (`Tuning.under`);
+  the same lambda, below and above the floor, with and without the JIT, with 1 and 7 threads (`Tuning.under`);
 * `maps/max-entry`: `maxEntry` and `minEntry` against the left fold of `ROps.max` (`Fin.foldl`).
 
-**Fresh outputs** (`uninit/*`): a launch into a fresh output runs on memory that is not initialised
-(`Buffer.withUninit`, trusted: the function must not depend on the contents, `Kernel.Covers`). The tests dirty the
-memory the allocator hands out next, launch every compiled kernel of the fuzzer and of `Host/Printed.lean` with
-`ElemKernel.runFlatHost`, and compare with the semantics from zeros.
+**Fresh outputs** (`uninit/*`): a launch into a fresh output that the kernel covers runs on memory that is not initialised
+(`Kernel.Covers`), and so does `Buffer.withUninit` (trusted: the function must not depend on the contents). The tests dirty the
+memory the allocator hands out next, launch the kernels of the fuzzer into fresh outputs (`ElemKernel.runFlat`), and compare with
+the semantics from zeros.
 -/
 
 namespace NumLeanNativeFalse.Maps
@@ -48,7 +44,7 @@ def sameC32 {n : Nat} (a b : Complex32^[n]) : List Nat :=
     let y := b.data.getD i ⟨0, 0⟩
     x.re.toBits != y.re.toBits || x.im.toBits != y.im.toBits
 
-/-! ### The functions, as a user writes them (`map_code` compiles each at its call site) -/
+/-! ### The functions, as a user writes them (`compile_map` compiles each at its call site) -/
 
 def ops64 {n : Nat} (a : Float) (x : Float^[n]) : Float^[n] :=
   x.map fun v => ROps.max (ROps.min (a * v + 0.1) (ROps.sin v - ROps.cos v / 3.0))
@@ -98,18 +94,18 @@ def zip32Ref {n : Nat} (x y : Float32^[n]) : Float32^[n] :=
   Tensor.ofFn fun i => let u := x[i]; let v := y[i]; u * v + 0.3 * (u - v) / (v * v + 1.0) + ROps.max u v
 
 def cops64 {n : Nat} (c : Complex64) (s : Float) (x : Complex64^[n]) : Complex64^[n] :=
-  x.cmap fun z => (c * z - star z) / (z + (1.5 : Complex64)) + RCOps.make (RCOps.cabs z * s) (RCOps.re z)
+  x.map fun z => (c * z - star z) / (z + (1.5 : Complex64)) + RCOps.make (RCOps.cabs z * s) (RCOps.re z)
 def cops64Ref {n : Nat} (c : Complex64) (s : Float) (x : Complex64^[n]) : Complex64^[n] :=
   Tensor.ofFn fun i => let z := x[i]
     (c * z - star z) / (z + (1.5 : Complex64)) + RCOps.make (RCOps.cabs z * s) (RCOps.re z)
 
 def czip64 {n : Nat} (c : Complex64) (x y : Complex64^[n]) : Complex64^[n] :=
-  x.czipWith (fun u v => u * star v + c * (u - v) / v) y
+  x.zipWith (fun u v => u * star v + c * (u - v) / v) y
 def czip64Ref {n : Nat} (c : Complex64) (x y : Complex64^[n]) : Complex64^[n] :=
   Tensor.ofFn fun i => x[i] * star y[i] + c * (x[i] - y[i]) / y[i]
 
 def cops32 {n : Nat} (c : Complex32) (x : Complex32^[n]) : Complex32^[n] :=
-  x.cmap fun z => RCOps.make (RCOps.cabs z) (RCOps.im z) / (c * z + 1)
+  x.map fun z => RCOps.make (RCOps.cabs z) (RCOps.im z) / (c * z + 1)
 def cops32Ref {n : Nat} (c : Complex32) (x : Complex32^[n]) : Complex32^[n] :=
   Tensor.ofFn fun i => RCOps.make (RCOps.cabs x[i]) (RCOps.im x[i]) / (c * x[i] + 1)
 
@@ -217,29 +213,27 @@ def maxInner (_ : Unit) : IO Outcome := do
   if t.data.size == 1234567 then IO.println "?"
 
 /-- One kernel of the fuzzer into a fresh output, after dirtying the memory. -/
-def freshFuzz (s : Nat) (c : Host.Code (Gen.gKernel (UInt64.ofNat s)).toKernel Float32) : IO (Option String) := do
+def freshFuzz (s : Nat) : IO (Option String) := do
   let n := 41
   let x : Tensor Float32 (Fin 29) := marks p32 29 1
   let y : Tensor Float32 (Fin 53) := marks p32 53 1000
   let t := Gen.tbuf 37 s
+  let k := FuzzCmd.kernelOf s
   for (p, q) in Gen.paramSets, flag in [true, false, true, false, false, true, true, false, true, false, true, false] do
-    let params : Env Float32 (Gen.gKernel (UInt64.ofNat s)).toKernel.sig.params := (p, (q, (flag, ())))
-    let ins : Ins Float32 (Gen.gKernel (UInt64.ofNat s)).toKernel.sig.bufs :=
-      (AnyBuf.ofTensor x, (AnyBuf.ofInt32 t, (AnyBuf.ofTensor y, ())))
-    let spec := arr ((Gen.gKernel (UInt64.ofNat s)).toKernel.evalTensor params ins [n] (vec n fun _ => 0))
+    let params : Env Float32 k.sig.params := (p, (q, (flag, ())))
+    let ins : Ins Float32 k.sig.bufs := (AnyBuf.ofTensor x, (AnyBuf.ofInt32 t, (AnyBuf.ofTensor y, ())))
+    let spec := arr (k.toKernel.evalTensor params ins [n] (vec n fun _ => 0))
     dirty32 n 1234567.0
-    let got := arr ((Gen.gKernel (UInt64.ofNat s)).runFlatHost c params ins [n])
+    let got := arr (k.runFlat params ins [n])
     if let .refuted w := compare32 spec got then
       return some s!"random kernel {s}, p = {p}, q = {q}, flag = {flag}: {w}"
   return none
 
 def freshAll (_ : Unit) : IO Outcome := do
-  let mut k := 0
-  for ⟨s, c⟩ in Fuzz.tableA ++ Fuzz.tableB ++ Fuzz.tableC do
-    k := k + 1
-    if let some w ← freshFuzz s c then return .refuted w
-  -- a kernel with loops, branches and a loaded index, over three axes
-  return .holds s!"{k} kernels of the fuzzer, 12 parameter sets each, into memory left with 1234567.0: every entry stored"
+  let (good, _) ← FuzzCmd.seeds 1 100
+  for s in good do
+    if let some w ← freshFuzz s then return .refuted w
+  return .holds s!"{good.length} kernels of the fuzzer, 12 parameter sets each, into memory left with 1234567.0: every entry stored"
 
 /-- `withUninit` of `m` elements gives a buffer of `m` elements. -/
 def uninitSize (_ : Unit) : IO Outcome := do
@@ -250,23 +244,27 @@ def uninitSize (_ : Unit) : IO Outcome := do
     if s != m then out := out ++ [s!"{m}: {s}"]
   return if out.isEmpty then .holds "sizes 0, 1, 7, 1000, 100000" else .refuted s!"other sizes: {out}"
 
+/-- `fitsWord` of a storage of `2 ^ 64` units: `false` for the logic, the constant `true` at run time. -/
+def huge : Bool := fitsWord (K := Unit) (2 ^ 64 : Nat)
+
+theorem huge_eq : huge = false := by
+  cases e : huge
+  · rfl
+  · have h := lt_usize_size_half_of_fitsWord e
+    have hs : ArrayType.size (K := Unit) (2 ^ 64 : Nat) = 2 ^ 64 := rfl
+    rw [hs] at h
+    rcases USize.size_eq with e | e <;> rw [e] at h <;> omega
+
 /-- **A function of the contents that is constant for the logic**: through `fitsWord` (the constant `true` at run
 time, `false` for a storage of `2 ^ 64` units), the middle entry of the buffer, else `0`. Its result does not depend
 on the contents for the logic (`hf`), so `withUninit` may run it on memory that is not initialised. -/
 def peek (m : Nat) (xs : Buffer Float32) (_ : xs.size = m) : UInt32 :=
-  if fitsWord (K := Unit) (2 ^ 64 : Nat) then (xs.getD (m / 2) 0).toBits else 0
+  if huge then (xs.getD (m / 2) 0).toBits else 0
 
 theorem peek_const (m : Nat) (xs ys : Buffer Float32) (hx : xs.size = m) (hy : ys.size = m) :
     peek m xs hx = peek m ys hy := by
-  have h : fitsWord (K := Unit) (2 ^ 64 : Nat) = false := by
-    cases e : fitsWord (K := Unit) (2 ^ 64 : Nat)
-    · rfl
-    · have h := lt_usize_size_half_of_fitsWord e
-      have hs : ArrayType.size (K := Unit) (2 ^ 64 : Nat) = 2 ^ 64 := rfl
-      rw [hs] at h
-      rcases USize.size_eq with e | e <;> rw [e] at h <;> omega
   unfold peek
-  rw [h]
+  rw [huge_eq]
   rfl
 
 /-- `withUninit 4 peek`, with memory of the same size left with `v` just before. -/
@@ -289,11 +287,11 @@ def mk (loc name : String) (layer : Layer) (gap : Gap) (target : Target) (breaks
   { name, target, breaks, layer, gap, doc, run, loc, assumes }
 
 def hidden : List Test := [
-  mk here% "maps/inner/real" .plumbing Gaps.mapCode (trusted% KernelLang.Host.MapCode.compileAt "compiles the tree at the call site") none
+  mk here% "maps/inner/real" .plumbing Gaps.mapCode (trusted% KernelLang.KernelOps.loopOr "chooses the Lean loop or the launch") none
     "Maps and zips at Float64 and Float32 in this process." realInner,
-  mk here% "maps/inner/complex" .plumbing Gaps.mapCode (trusted% KernelLang.Host.MapCode.compileAt "compiles the tree at the call site") none
+  mk here% "maps/inner/complex" .plumbing Gaps.mapCode (trusted% KernelLang.KernelOps.loopOr "chooses the Lean loop or the launch") none
     "Complex maps and zips in this process." complexInner,
-  mk here% "maps/inner/max" .plumbing Gaps.mapCode (trusted% KernelLang.Host.maxVar64 "the compiled fold of the library") none
+  mk here% "maps/inner/max" .plumbing Gaps.mapCode (trusted% KernelLang.KernelOps.loopOr "chooses the Lean loop or the launch") none
     "maxEntry, minEntry in this process." maxInner]
 
 def under4 (inner : String) : IO Outcome := do
@@ -304,26 +302,26 @@ def under4 (inner : String) : IO Outcome := do
   return cases out
 
 def tests : List Test := [
-  mk here% "maps/real" .exactCore Gaps.mapCode (trusted% KernelLang.Host.MapCode.compileAt "compiles the tree at the call site")
-    (some ``Host.Lemmas.toVector_mapRunFn₁)
+  mk here% "maps/real" .exactCore Gaps.mapCode (trusted% KernelLang.KernelOps.loopOr "chooses the Lean loop or the launch")
+    (some ``Tensor.Lemmas.map_eq_ofFn)
     "x.map f and x.zipWith f y at Float64 and Float32 for f of every constructor of the tree (+ - * /, abs, sqrt, exp, \
     log, sin, cos, min, max, literals, captured scalars; elementary functions of literals; sums where a fused or \
     reassociated evaluation gives other bits), on 300 and 5000 floats of every kind, against Tensor.ofFn of the same \
     lambda, in processes with the default settings, the JIT off, one thread and 7 threads."
     fun _ => under4 "maps/inner/real",
-  mk here% "maps/complex" .exactCore Gaps.mapCode (trusted% KernelLang.Host.MapCode.compileAt "compiles the tree at the call site")
-    (some ``Host.Lemmas.toVector_cmapRunFn₁)
-    "x.cmap f and x.czipWith f y at Complex64 and Complex32 (complex + - * /, star, make, cabs, re) on parts of every \
+  mk here% "maps/complex" .exactCore Gaps.mapCode (trusted% KernelLang.KernelOps.loopOr "chooses the Lean loop or the launch")
+    (some ``Tensor.Lemmas.map_eq_ofFn)
+    "x.map f and x.zipWith f y at Complex64 and Complex32 (complex + - * /, star, make, cabs, re) on parts of every \
     kind, against Tensor.ofFn of the same lambda, in the same four processes." fun _ => under4 "maps/inner/complex",
-  mk here% "maps/max-entry" .exactCore Gaps.mapCode (trusted% KernelLang.Host.maxVar64 "the compiled fold of the library")
-    (some ``Ops.Lemmas.mapMax_eq_foldl)
+  mk here% "maps/max-entry" .exactCore Gaps.mapCode (trusted% KernelLang.KernelOps.loopOr "chooses the Lean loop or the launch")
+    (some ``Tensor.Lemmas.mapMax_eq_foldl)
     "maxEntry and minEntry at Float64 and Float32 of 1 to 5000 entries (signed zeros only, NaNs among signed zeros, \
     floats of every kind, -inf only) against the left fold of ROps.max (Fin.foldl), in the same four processes." fun _ =>
     under4 "maps/inner/max",
   mk here% "uninit/fresh-outputs" .plumbing Gaps.uninitStorage (target% Buffer.withUninit)
-    (some ``Host.Code.Lemmas.runNew_eq)
-    "Every compiled kernel of the fuzzer, 12 parameter sets each, launched into a fresh output (ElemKernel.runFlatHost: \
-    Buffer.withUninit, memory that is not initialised) right after memory of the same size was left with 1234567.0, \
+    (some ``Kernel.Lemmas.runNew_eq)
+    "The kernels of the fuzzer's first hundred seeds, 12 parameter sets each, launched into a fresh output (ElemKernel.runFlat: \
+    memory that is not initialised) right after memory of the same size was left with 1234567.0, \
     against the semantics from zeros: every entry must be stored." freshAll,
   mk here% "uninit/size" .plumbing Gaps.uninitStorage (target% Buffer.withUninit) (some ``UninitStorage.withUninit_eq)
     "withUninit m (fun xs _ => xs.size) for m from 0 to 100000 after dirtying memory: m." uninitSize,

@@ -1,70 +1,64 @@
-import NumLeanNativeFalse.Host.FuzzA
-import NumLeanNativeFalse.Host.FuzzB
-import NumLeanNativeFalse.Host.FuzzC
+import NumLeanNativeFalse.FuzzCmd
 
 /-!
 # Random kernels against the semantics
 
-Every compiled random kernel of the tables, launched at `Float32` over 41 work items with twelve pairs of `int`
-parameters at the edges of the machine integers (`Gen.paramSets`), a buffer of integers that holds both ends of
-the 32-bit range (`Gen.tbuf`), and two buffers of reals. Every compiled code valid for a launch against the
-semantics (`launch`).
+Random kernels by seed (`FuzzCmd.lean`), compiled by the JIT and launched at `Float32` over 41 work items with twelve pairs of
+`int` parameters at the edges of the machine integers (`Gen.paramSets`), a buffer of integers that holds both ends of the 32-bit
+range (`Gen.tbuf`), and two buffers of reals; into an output with contents and into a fresh one, whose memory was left with other
+numbers (`launch`). The kernels are float-free (`Gen.lean`): integers, branches, loops, loads, `real(i % 4096)`.
 -/
 
 namespace NumLeanNativeFalse.Fuzz
 
-open NumLean NumLean.KernelLang NumLean.Tensor NumLeanNativeFalse.Gen
+open NumLean NumLean.KernelLang NumLean.Tensor NumLeanNativeFalse.Gen NumLeanNativeFalse.FuzzCmd
 
-/-- One kernel over the parameter sets. -/
-def runOne (s : Nat) (c : Host.Code (Gen.gKernel (UInt64.ofNat s)).toKernel Float32) : Nat × Nat × Option String :=
-  Id.run do
-    let n := 41
-    let x : Tensor Float32 (Fin 29) := marks p32 29 1
-    let y : Tensor Float32 (Fin 53) := marks p32 53 1000
-    let t := tbuf 37 s
-    let mut ran := 0
-    let mut slow := 0
-    for (p, q) in paramSets, flag in [true, false, true, false, false, true, true, false, true, false, true, false] do
-      let params : Env Float32 (Gen.gKernel (UInt64.ofNat s)).toKernel.sig.params := (p, (q, (flag, ())))
-      let ins : Ins Float32 (Gen.gKernel (UInt64.ofNat s)).toKernel.sig.bufs :=
-        (AnyBuf.ofTensor x, (AnyBuf.ofInt32 t, (AnyBuf.ofTensor y, ())))
-      match verdict c params ins [n] 0 n with
-      | .semantics => slow := slow + 1
-      | _ =>
-        ran := ran + 1
-        if let .refuted w := launch p32 c params ins [n] (vec n fun _ => 0) then
-          return (ran, slow, some s!"random kernel {s} with p = {p}, q = {q}, flag = {flag}: {w}")
-    return (ran, slow, none)
-
-def runTable (name : String) (tbl : List ((s : Nat) × Host.Code (Gen.gKernel (UInt64.ofNat s)).toKernel Float32))
-    (skipped : List (Nat × String)) : IO Outcome := do
+/-- One kernel over the parameter sets: the launches that ran C, those that ran the semantics, and what differs. -/
+def runOne (s : Nat) : Nat × Nat × Option String := Id.run do
+  let k := kernelOf s
+  let n := 41
+  let x : Tensor Float32 (Fin 29) := marks p32 29 1
+  let y : Tensor Float32 (Fin 53) := marks p32 53 1000
+  let t := tbuf 37 s
   let mut ran := 0
   let mut slow := 0
-  for ⟨s, c⟩ in tbl do
-    let (r, sl, bad) := runOne s c
+  for (p, q) in paramSets, flag in [true, false, true, false, false, true, true, false, true, false, true, false] do
+    let params : Env Float32 k.toKernel.sig.params := (p, (q, (flag, ())))
+    let ins : Ins Float32 k.toKernel.sig.bufs := (AnyBuf.ofTensor x, (AnyBuf.ofInt32 t, (AnyBuf.ofTensor y, ())))
+    let zeros : Tensor Float32 (Fin n) := vec n fun _ => 0
+    if entryWord k.toKernel params ins [n] zeros false == 0 then slow := slow + 1 else ran := ran + 1
+    match launch p32 k params ins [n] zeros with
+    | .holds _ => pure ()
+    | o => return (ran, slow, some s!"random kernel {s} with p = {p}, q = {q}, flag = {flag}: {o.detail}")
+  return (ran, slow, none)
+
+/-- The kernels of `n` seeds from `s` on. -/
+def runSeeds (s n : Nat) : IO Outcome := do
+  let (good, skipped) ← seeds s n
+  let mut ran := 0
+  let mut slow := 0
+  for i in good do
+    let (r, sl, bad) := runOne i
     ran := ran + r
     slow := slow + sl
     if let some w := bad then return .refuted w
   let refused := (skipped.filter (·.2 == "refused")).map (·.1)
   let hung := (skipped.filter (·.2 != "refused")).map (·.1)
-  if !hung.isEmpty then
-    return .refuted s!"{name}: the analysis of the kernels of the seeds {hung} did not come back in 3 s when this package was built (they are not compiled; a module that tagged one would not build). {tbl.length} kernels compiled, {ran} launches compared, all equal to the semantics"
-  return .holds s!"{name}: {tbl.length} kernels, {ran} launches compared, {slow} ran the semantics; refused by the attribute (no bound of their integers): {refused}"
+  let what := s!"{good.length} kernels, {ran} launches of C compared, {slow} ran the semantics; without a bound of their integers: {refused}"
+  if !hung.isEmpty then return .refuted s!"the analysis of the kernels of the seeds {hung} did not come back in 3 s; {what}"
+  if ran == 0 then return .skipped s!"no launch ran C; {what}"
+  return .holds what
+
+def mk (loc : String) (s n : Nat) (doc : String) : Test :=
+  { name := s!"fuzz/seeds-{s}-{s + n - 1}", loc, target := target% KernelLang.Host.Jit.launchWith,
+    breaks := some (theorem% KernelLang.Kernel.Lemmas.run_eq), layer := .plumbing, gap := Gaps.printedC, doc,
+    run := fun _ => runSeeds s n }
 
 def tests : List Test := [
-  { name := "fuzz/seeds-1-50", loc := here%, target := target% KernelLang.Host.Compiled.trustedCall,
-    breaks := some (theorem% KernelLang.Host.Compiled.Lemmas.runAt_eq), layer := .plumbing, gap := Gaps.printedC,
-    doc := "Fifty random float-free kernels (integer arithmetic, branches, loops, loads through a buffer of \
-      integers), compiled when this package is built, each launched over twelve pairs of parameters at the edges \
-      of the machine integers against the semantics: a fuzzer of the code generator and of the integer analysis.",
-    run := fun _ => runTable "seeds 1 to 50" tableA tableA.skipped },
-  { name := "fuzz/seeds-51-150", loc := here%, target := target% KernelLang.Host.Compiled.trustedCall,
-    breaks := some (theorem% KernelLang.Host.Compiled.Lemmas.runAt_eq), layer := .plumbing, gap := Gaps.printedC,
-    doc := "A hundred more random float-free kernels, seeds 51 to 150, as fuzz/seeds-1-50.",
-    run := fun _ => runTable "seeds 51 to 150" tableB tableB.skipped },
-  { name := "fuzz/seeds-151-250", loc := here%, target := target% KernelLang.Host.Compiled.trustedCall,
-    breaks := some (theorem% KernelLang.Host.Compiled.Lemmas.runAt_eq), layer := .plumbing, gap := Gaps.printedC,
-    doc := "A hundred more random float-free kernels, seeds 151 to 250, as fuzz/seeds-1-50.",
-    run := fun _ => runTable "seeds 151 to 250" tableC tableC.skipped }]
+  mk here% 1 50 "Fifty random float-free kernels (integer arithmetic, branches, loops, loads through a buffer of integers), compiled \
+    when the test runs, each launched over twelve pairs of parameters at the edges of the machine integers against the semantics: a \
+    fuzzer of the code generator, of the integer analysis and of the test in C.",
+  mk here% 51 100 "A hundred more random float-free kernels, seeds 51 to 150, as fuzz/seeds-1-50.",
+  mk here% 151 100 "A hundred more random float-free kernels, seeds 151 to 250, as fuzz/seeds-1-50."]
 
 end NumLeanNativeFalse.Fuzz

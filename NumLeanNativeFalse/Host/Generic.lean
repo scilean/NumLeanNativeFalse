@@ -1,11 +1,10 @@
 import NumLeanNativeFalse.Host.Jit
 
 /-!
-# Code generic in the scalar, and the typed launches of the JIT
+# Code generic in the scalar
 
-`Tensor.ofFnK`, `Tensor.map`, `Tensor.zipWith` in a function generic over `RealModelOps R Rs` have no precompiled kernel: a program that uses
-them at `Float32` or `Float64` runs the **typed launches** of `@[kernel_extern (jit := …)]` (`Host.Jit.withBody`, the C of `Host.Jit.trampText`,
-which takes the operands themselves and the cell of the call site), another route to the JIT's code than `Prepared.launch`. Here each
+`Tensor.ofFnK`, `Tensor.map`, `Tensor.zipWith` in a function generic over `RealModelOps R Rs` launch through the `KernelOps` of
+the model. A program that uses them at `Float32` or `Float64` runs the kernels that the JIT compiles for them. Here each
 such function is compared with the same expression written with the operations of the scalar.
 -/
 
@@ -19,9 +18,7 @@ variable {R Rs : Type} [RealModelOps R Rs]
 def powers {n : Nat} (x : R^[n]) : R^[n] := Tensor.ofFnK fun i => x[i] ^ 5 + x[i] ^ 2 * x[i] - x[i] / 3.0
 def functions {n : Nat} (x : R^[n]) : R^[n] :=
   Tensor.ofFnK fun i => ROps.sin x[i] + ROps.exp x[i] * ROps.tanh x[i] + ROps.sqrt (ROps.abs x[i])
-/-- `nospecialize`: specialized to a scalar, a generic `ofFnK` with a captured scalar does not compile ("compiler IR check failed at
-….jitOfFn_1.impl…: unexpected type 'float32', object expected"), a defect of NumLean rc2. -/
-@[noinline, nospecialize] def captured {n : Nat} (a : R) (x y : R^[n]) : R^[n] := Tensor.ofFnK fun i => a * x[i] + y[i] * a
+def captured {n : Nat} (a : R) (x y : R^[n]) : R^[n] := Tensor.ofFnK fun i => a * x[i] + y[i] * a
 def grid {m n : Nat} (A : R^[m, n]) (x : R^[n]) : R^[m, n] := Tensor.ofFnK fun (i, j) => A[i, j] - x[j] * A[i, j]
 def mapped {n : Nat} (x : R^[n]) : R^[n] := x.map fun v => v ^ 7 + ROps.sin v / 3.0
 def zipped {n : Nat} (x y : R^[n]) : R^[n] := x.zipWith (fun a b => a * b + ROps.cos a) y
@@ -82,13 +79,13 @@ def generic (_ : Unit) : IO Outcome := do
   | .holds _, o => o
   | o, _ => o
 
-def hidden : List Test := [JitTests.mk here% "inner/generic" .exactCore Gaps.jit (target% Host.Jit.withBody) none "The generic functions in this process." inner]
+def hidden : List Test := [JitTests.mk here% "inner/generic" .exactCore Gaps.jit (target% Host.Jit.launchNewWith) none "The generic functions in this process." inner]
 
 def tests : List Test := [
   -- it calls sin, cos, exp, tanh, pow, as the tests printed/sin, …
-  JitTests.mk here% "generic" .unspecified Gaps.jit (target% Host.Jit.withBody) none
+  JitTests.mk here% "generic" .unspecified Gaps.jit (target% Host.Jit.launchNewWith) none
     "Functions generic over RealModelOps (ofFnK with powers, elementary functions, a captured scalar and two axes, map, zipWith) used at \
-    Float32 and Float64 on 0, 1, 7 and 20000 entries of every kind: the typed launches of the JIT, against the same expressions on \
+    Float32 and Float64 on 0, 1, 7 and 20000 entries of every kind: the launches of the JIT, against the same expressions on \
     the scalars, with the JIT (twelve kernels, counted) and with NUMLEAN_JIT=off." generic]
 
 end NumLeanNativeFalse.Generic

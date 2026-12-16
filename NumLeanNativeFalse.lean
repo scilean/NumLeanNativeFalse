@@ -6,7 +6,7 @@ import NumLeanNativeFalse.Host.Config
 import NumLeanNativeFalse.Host.Integers
 import NumLeanNativeFalse.Host.Fuzz
 import NumLeanNativeFalse.Host.Tuning
-import NumLeanNativeFalse.Host.Cert
+import NumLeanNativeFalse.Host.Hazards
 import NumLeanNativeFalse.Host.LibOps
 import NumLeanNativeFalse.Host.Maps
 import NumLeanNativeFalse.Host.Powers
@@ -17,7 +17,7 @@ import NumLeanNativeFalse.Host.Trusted
 /-!
 # NumLeanNativeFalse: the tests of the host
 
-One module per gap or group of gaps: `Host/` for the kernels that `@[kernel_extern]` or the JIT compile to C,
+One module per gap or group of gaps: `Host/` for the kernels that a launch compiles to C,
 `Storage` for NumLean's bytes and machine words. The tests of NumLeanOpenCL are in `NumLeanNativeFalse.Device`, a
 library of their own (`lakefile.lean`); the list of all tests is in `NumLeanNativeFalse.All`.
 -/
