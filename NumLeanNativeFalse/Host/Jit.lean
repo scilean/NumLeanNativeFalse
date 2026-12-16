@@ -339,6 +339,40 @@ def constant (i : Nat) (what : String) (envs : List (String × Array (String × 
   return if seen.all (·.2 == "false") then .holds s!"{what}: false in every process"
     else .refuted s!"peekTrunc of {what} is false for the logic, and {", ".intercalate (seen.map fun (s, v) => s!"{v} with {s}")}"
 
+/-! ### Launches in one call of C -/
+
+/-- Six thousand kernel objects that last, of twelve kernels in turn, each launched three times: more objects than the table of
+`Host.Jit.keep` has places (4096, eight tried for an object), so some stay without one. -/
+def keptObjects (_ : Unit) : IO Outcome := do
+  let n := 24
+  let ins : Ins Float [.real] := (AnyBuf.ofTensor (vec n fun i => 1.0 + i.toFloat / 8 : Float^[n]), ())
+  let ks : Array { k : ElemKernel .real // k.sig = { params := [], bufs := [.real] } } := #[
+    ⟨kernel% [x] => return x[gid] + 1.0, rfl⟩, ⟨kernel% [x] => return x[gid] + 2.0, rfl⟩, ⟨kernel% [x] => return x[gid] + 3.0, rfl⟩,
+    ⟨kernel% [x] => return x[gid] + 4.0, rfl⟩, ⟨kernel% [x] => return x[gid] + 5.0, rfl⟩, ⟨kernel% [x] => return x[gid] + 6.0, rfl⟩,
+    ⟨kernel% [x] => return x[gid] * 2.0, rfl⟩, ⟨kernel% [x] => return x[gid] * 3.0, rfl⟩, ⟨kernel% [x] => return x[gid] * 4.0, rfl⟩,
+    ⟨kernel% [x] => return x[gid] * 5.0, rfl⟩, ⟨kernel% [x] => return x[gid] * 6.0, rfl⟩, ⟨kernel% [x] => return x[gid] * 7.0, rfl⟩]
+  let mut served := 0
+  for j in [0:6000] do
+    let some ⟨k, h⟩ := ks[j % 12]? | return .error "no kernel"
+    let ps : Env Float k.sig.params := cast (by rw [h]) ()
+    let is : Ins Float k.sig.bufs := cast (by rw [h]) ins
+    let ⟨K, hK⟩ := lasting k.toKernel
+    let want := Array.ofFn fun i : Fin n =>
+      let x := 1.0 + i.val.toFloat / 8
+      if j % 12 < 6 then x + (j % 12 + 1).toFloat else x * (j % 12 - 4).toFloat
+    let a := arr (k.runFlat ps is [n] K hK)
+    let b := arr (k.runFlat ps is (after a [n]) K hK)
+    let c := arr (k.runFlat ps is (after b [n]) K hK)
+    let psK : Env Float K.sig.params := cast (congrArg (fun K : Kernel => Env Float K.sig.params) hK.symm) ps
+    let isK : Ins Float K.sig.bufs := cast (congrArg (fun K : Kernel => Ins Float K.sig.bufs) hK.symm) is
+    if short K psK isK [n] n then served := served + 1
+    for (what, got) in [("first", a), ("second", b), ("third", c)] do
+      match compareBy bits64 show64 want got s!"object {j}, the {what} launch" with
+      | .holds _ => pure ()
+      | o => return o
+  if served == 0 && jitWorks () then return .error "no object was launched in one call of C"
+  return .holds s!"6000 kernel objects that last, {served} launched in one call of C from the second launch on"
+
 /-! ### First launches at once -/
 
 /-- Twelve tasks launch the same kernels for the first time at once. -/
@@ -385,9 +419,9 @@ def tests : List Test := [
     "The launches with NUMLEAN_CC a script that adds a flag to clang, one process per flag (contraction, reassociation, \
     reciprocals, no NaNs, approximate functions, flushed subnormals, vector functions, …): the text must refuse to compile, stop \
     the program, or give the bits of the semantics." (flagTest "clang" (flagsOf "clang")),
-  { mk here% "flags/gcc" .exactCore Gaps.compileFlags (target% Host.Jit.launchWith) (some ``Kernel.Lemmas.run_eq)
-    "The same with flags of GCC." (flagTest "gcc" (flagsOf "gcc"))
-    with certified := some "Certified.SignedZeros" },
+  mk here% "flags/gcc" .exactCore Gaps.compileFlags (target% Host.Jit.launchWith) (some ``Kernel.Lemmas.run_eq)
+    "The same with flags of GCC. Up to NumLean rc2 -fno-signed-zeros passed the probe of the text and gave -0 for x + 0.0 at x = -0: a proof \
+    of False (Certified.SignedZeros), closed by NumLean e832bf97." (flagTest "gcc" (flagsOf "gcc")),
   mk here% "cache/truncated" .plumbing Gaps.jit (target% Host.Jit.loadChecked) none
     "The battery on a cache whose libraries hold only their first 0, 1, 4, 8, 12, 15 sixteenths (a machine that stopped before \
     the file was on the disk: the library is renamed into the cache without an fsync): the process must compile again."
@@ -429,6 +463,10 @@ def tests : List Test := [
   mk here% "constants/par-many" .plumbing Gaps.processConstants (target% Host.Par.many) (some ``Trunc.eq)
     "The same of Par.many, with NUMLEAN_THREADS=1 and NUMLEAN_THREADS=7."
     (constant 1 "Par.many" [("NUMLEAN_THREADS=1", #[("NUMLEAN_THREADS", some "1")]), ("NUMLEAN_THREADS=7", #[("NUMLEAN_THREADS", some "7")])]),
+  mk here% "kept-objects" .plumbing Gaps.kernelMemo (target% Host.Jit.launchNewWith) (some ``Kernel.Lemmas.run_eq)
+    "Six thousand kernel objects that live as long as the process, of twelve kernels in turn, each launched three times into a fresh output: \
+    the prepared kernel is found by the address of the object (Host.Jit.keptPrepared, 4096 places), and the later launches are one \
+    call of C (Host.Jit.launchOne), against the values computed in Lean." keptObjects,
   mk here% "concurrent" .exactCore Gaps.jit (target% Host.Jit.launchWith) (some ``Kernel.Lemmas.run_eq)
     "Twelve tasks launch eight kernels for the first time at once, on an empty cache, against the semantics: one compilation \
     per kernel." concurrentTest]

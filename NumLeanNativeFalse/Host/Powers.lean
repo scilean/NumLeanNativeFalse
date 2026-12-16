@@ -269,11 +269,11 @@ def tests : List Test := [
       (some ``KernelLang.Kernel.Lemmas.run_eq)
       "The kernel cos(0.85) against the semantics. Up to NumLean rc2 clang folded the call at Float32 when it built the kernel, in \
       double precision: a proof of False (Certified.LiteralKernel), closed by NumLean e832bf97." kernelLit,
-  { mk here% "literal/scalar" .plumbing Gaps.literalCalls (trusted% FastLiterals.float32OfScientificFast "an inline extern: the literal is a constant for the C compiler")
+  mk here% "literal/scalar" .plumbing Gaps.literalCalls (trusted% FastLiterals.float32OfScientificFast "an inline extern: the literal is a constant for the C compiler")
       (some ``scalarLits_eq)
       "Float32.cos 0.85, sin 0.68, exp 6.2, log 0.9999999, tanh 0.05 in a compiled Lean definition against the same \
-      functions at arguments known at run time: no kernel, only NumLean's literals." scalarLit
-    with certified := some "Certified.LiteralScalar" },
+      functions at arguments known at run time: no kernel, only NumLean's literals. Up to NumLean rc2 clang saw through the literals and \
+      folded the calls: a proof of False (Certified.LiteralScalar), closed by NumLean 2808959f." scalarLit,
   mk here% "literal/of-fn" .plumbing Gaps.literalCalls (target% KernelLang.Host.Jit.launchWith) none
     "Tensor.ofFnK fun i => x[i] * cos 0.85 at Float32 against cos at run time." ofFnLitTest,
   mk here% "laws" .exactCore Gaps.printedC (trusted% Float64.powNat "the compiled match on the exponent")

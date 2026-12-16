@@ -96,7 +96,31 @@ def ranAs [HasHostScalar R Rs] (k : Kernel) (params : Env R k.sig.params) (ins :
     else .error (.error "no compiled code for this kernel")
   else .ok s!"bounds tests (the logic allows none)"
 
-/-- **One launch of compiled code against its specification**: into an output with the contents `init`, and into a fresh one. -/
+unsafe def lastingImpl (k : Kernel) : { K : Kernel // K = k } :=
+  unsafeCast (unsafeBaseIO (Runtime.markPersistent (unsafeCast k : Unit × Unit)))
+
+/-- **The same kernel as an object that lives as long as the process**, as a constant of a program does: the launches in one call of C
+(`Host.Jit.launchOne`, `launchOneIn`) serve such objects only, from their second launch on. A kernel that a test makes is otherwise
+launched the general way each time. -/
+@[implemented_by lastingImpl]
+def lasting (k : Kernel) : { K : Kernel // K = k } := ⟨k, rfl⟩
+
+unsafe def shortImpl [HasHostScalar R Rs] (k : Kernel) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs) (gdims : List Nat)
+    (m : Nat) : Bool :=
+  match HasHostScalar.hostScalar (R := R) (Rs := Rs) with
+  | none => false
+  | some hs => !(Host.Jit.launchOne k (Host.Jit.precSlot (Host.Jit.precOf hs.prec)) false params ins gdims m).isNone
+
+/-- Whether `Host.Jit.launchOne` serves this launch into one fresh output (a diagnostic: no value of the logic). -/
+@[implemented_by shortImpl]
+opaque short [HasHostScalar R Rs] (k : Kernel) (params : Env R k.sig.params) (ins : Ins R k.sig.bufs) (gdims : List Nat)
+  (m : Nat) : Bool
+
+/-- `gdims`, after `a` is computed: two launches that differ in nothing would be one for the compiler. -/
+@[noinline] def after {α : Type} (a : Array α) (gdims : List Nat) : List Nat := if a.size == 1234567891 then [] else gdims
+
+/-- **One launch of compiled code against its specification**: into an output with the contents `init`, and twice into a fresh one
+by a kernel object that lasts (`lasting`): the general way, then in one call of C (`Host.Jit.launchOne`). -/
 def launch [HasHostScalar R Rs] (X : Prec R) {out : Ty} (k : ElemKernel out) (params : Env R k.sig.params)
     (ins : Ins R k.sig.bufs) (gdims : List Nat) {m : Nat} (init : Tensor R (Fin m)) : Outcome :=
   let K := k.toKernel
@@ -104,12 +128,16 @@ def launch [HasHostScalar R Rs] (X : Prec R) {out : Ty} (k : ElemKernel out) (pa
   let got := arr (K.run params ins gdims init (ElemKernel.Lemmas.independent_toKernel k params _ gdims m))
   let zeros : Tensor R (Fin (axesSize gdims * out.outWidth)) := Tensor.ofFn fun _ => 0
   let specNew := arr (K.evalTensorAt params ins gdims 0 zeros)
-  let gotNew := arr (k.runFlat params ins gdims)
+  let ⟨K', hK⟩ := lasting K
+  let gotNew := arr (k.runFlat params ins gdims K' hK)
+  let gotAgain := arr (k.runFlat params ins (after gotNew gdims) K' hK)
+  let gotAgain := if gotAgain.size == gotNew.size then gotAgain else #[]
   match ranAs K params ins gdims init with
   | .error o => o
   | .ok said =>
     match compareBy X.bits X.fmt spec got s!"{X.name}, the launch: {said}",
-        compareBy X.bits X.fmt specNew gotNew s!"{X.name}, the launch into a fresh output: {said}" with
+        Outcome.all [("the first launch", compareBy X.bits X.fmt specNew gotNew s!"{X.name}, the launch into a fresh output: {said}"),
+          ("the next launch", compareBy X.bits X.fmt specNew gotAgain s!"{X.name}, the launch into a fresh output in one call: {said}")] with
     | .refuted w, _ | _, .refuted w => .refuted w
     | .error e, _ | _, .error e => .error e
     | _, _ => .holds s!"{X.name}, {m} values, {said}"

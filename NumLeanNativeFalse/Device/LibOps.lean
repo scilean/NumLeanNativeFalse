@@ -1,3 +1,5 @@
+import NumLeanNativeFalse.Host.InPlace
+import NumLeanNativeFalse.Host.WorkGroups
 import NumLeanNativeFalse.Device.Launch
 import NumLeanNativeFalse.Host.LibOps
 import NumLeanNativeFalse.Host.Tuning
@@ -150,6 +152,37 @@ def sharedDevice (fp64 : Bool) : Outcome :=
   if bad.isEmpty then .holds "axpy, scal, mul, gemv on the device: every shared operand kept its values"
   else .refuted s!"an operand still in use changed: {bad}"
 
+/-- The maps of `Host/InPlace.lean` on the device: one launch that stores into the buffer of `x`. -/
+def mapsInPlace (_ : Unit) : IO Outcome := do
+  let mut out : List String := []
+  for n in [1, 1000, 30000] do
+    let x := InPlace.small32 n
+    let d : (CL Complex32)^[n] := Tensor.ofHost x
+    let swapped : (CL Complex32)^[n] := d.map fun z => RCOps.make (RCOps.im z) (RCOps.re z)
+    let sums : (CL Complex32)^[n] := (Tensor.ofHost x : (CL Complex32)^[n]).map fun z => RCOps.make (RCOps.re z + 1) (RCOps.re z)
+    out := out ++
+      InPlace.first32 "make (im z) (re z)" x (Tensor.toHost swapped) (Tensor.ofFn fun i => RCOps.make (RCOps.im x[i]) (RCOps.re x[i])) ++
+      InPlace.first32 "make (re z + 1) (re z)" x (Tensor.toHost sums) (Tensor.ofFn fun i => RCOps.make (RCOps.re x[i] + 1) (RCOps.re x[i]))
+  return if out.isEmpty then .holds "2 maps of 1, 1000, 30000 entries of CL Complex32" else .refuted ("; ".intercalate (out.take 2))
+
+/-- A step that reads the shared array it stores to, on the device, and a program within the rule. -/
+def steps (_ : Unit) : Outcome :=
+  cases <| [1, 3, 50].flatMap fun n =>
+    let x := marks p32 (4 * n)
+    let ins : Ins (CL Float32) [.real] := (AnyBuf.ofTensor (dev32 x), ())
+    let insH : Ins Float32 [.real] := (AnyBuf.ofTensor x, ())
+    let init := vec (4 * n) fun _ => (-1 : Float32)
+    let one (what : String) (spec : Float32^[4 * n]) (got : (CL Float32)^[4 * n]) : String × Outcome :=
+      (what, compare32 (arr spec) (arr32 got) s!"{n} groups")
+    [one "a sum over the neighbours" (WorkGroups.neighbours.evalTensorAt () insH [n] 0 init)
+        (WorkGroups.neighbours.run () ins [n] (dev32 init) (WorkGroups.neighbours_independent _ _ _)),
+     one "pairs from one shared array to another" (WorkGroups.pairs.evalTensorAt () insH [n] 0 init)
+        (WorkGroups.pairs.run () ins [n] (dev32 init) (WorkGroups.pairs_independent _ _ _)),
+     one "s[lid] := s[(lid + 1) % 4]" (WorkGroups.rotate.evalTensorAt () insH [n] 0 init)
+        (WorkGroups.rotate.run () ins [n] (dev32 init) (WorkGroups.rotate_independent _ _ _)),
+     one "s[lid] := vec(s[lid][1], s[lid][0])" (WorkGroups.swapPair.evalTensorAt () insH [n] 0 init)
+        (WorkGroups.swapPair.run () ins [n] (dev32 init) (WorkGroups.swapPair_independent _ _ _))]
+
 /-- The inner tests, run with `NUMLEAN_OPENCL_SCALAR_FN=device`. -/
 def hidden : List Test := [
   mk here% "inner/tanh" .plumbing Gaps.deviceFn "tanh in a kernel against tanh of the device scalars, in this process." fun _ => do
@@ -171,6 +204,14 @@ def tests : List Test := [
     that the caller reads again: the runtime writes into a device buffer in place only when it is exclusive (Lean's \
     reference count and the holders of a reinterpreted buffer), so the operand must keep its values." fun _ => do
     return sharedDevice (← hasFp64),
+  mk here% "in-place/components" .plumbing Gaps.deviceText
+    "x.map fun z => make (im z) (re z) and make (re z + 1) (re z) at CL Complex32, one launch that stores into the buffer of x, against \
+    Tensor.ofFn of the same function on the host: the OpenCL stores the parts of an entry one after the other, as the C does."
+    mapsInPlace,
+  mk here% "work-groups" .plumbing Gaps.deviceText
+    "Work-group programs with shared arrays: two whose steps read only arrays that they do not store to, and the two of \
+    work-groups/step-reads-its-stores, which the device must not run as printed (Kernel.devPlan has their issues), against the semantics."
+    fun _ => return steps (),
   mk here% "lib-op/u32" .plumbing Gaps.libOpText
     "The u32 operations of Host/LibOps.lean (+ - * / % bitwise, shifts by 0 to 2^32 - 1, comparisons) on the device \
     against Lean's UInt32." fun _ => do return cases (u32Cases ()),

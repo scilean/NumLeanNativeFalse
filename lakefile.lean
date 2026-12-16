@@ -78,7 +78,7 @@ lean_lib MisconfiguredVeclib where
 lean_lib Registered where
   roots := #[`Registered.Kernels]
   -- `Printed.stagedF` holds literals at the edge of 64 bits, on purpose
-  weakLeancArgs := #["-Wno-implicitly-unsigned-literal"]
+  moreLeancArgs := #["-Wno-implicitly-unsigned-literal"]
 
 /-! A process finds one code for the text of a kernel, so each library that registers the same kernels has a program of its own. The
 runner starts them. -/

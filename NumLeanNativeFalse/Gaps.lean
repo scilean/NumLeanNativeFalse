@@ -97,6 +97,17 @@ def kernelMemo : Gap where
     integers, their strings; a closure by its code and what it captured). Believed: objects that it takes for equal are equal values."
   decls := [target% KernelLang.Host.Jit.Prepared.ofKernelMemo, target% KernelLang.Kernel.memoNamed]
 
+/-- Some kernels have no right C, and something must say so before they are launched. -/
+def codegenIssues : Gap where
+  id := "codegen-issues"
+  claim := "A kernel that the code generator cannot print as its semantics (Kernel.codegenIssues) runs no compiled code"
+  kind := "analysis"
+  doc := "Kernel.codegenIssues lists what the printed code would not compute: a step that reads a shared array it stores to, a shared array of \
+    bool, primitives of a user. The device asks for it (Kernel.devPlan). On the host kernel_precompile does (Host.textIssues); the JIT, which \
+    serves every launch since NumLean 4b57c87f, looks for the primitives of a user only (Host.Jit.findEntry)."
+  decls := [target% KernelLang.Host.Jit.launchWith, trusted% KernelLang.Host.Jit.findEntry "compiles the text of a kernel without the check"]
+  status := "refuted on the host for a step that reads a shared array it stores to (Certified.SharedStep)"
+
 /-- A launch may write into the storage of an input. -/
 def inPlaceLaunch : Gap where
   id := "in-place-launch"
@@ -106,6 +117,7 @@ def inPlaceLaunch : Gap where
     C writes there when nothing else holds the storage and copies it first otherwise (numlean_jit_finish, launch_one_in, \
     launch_on): that it counts the references rightly, also when the same tensor is another input of the launch, is believed."
   decls := [target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchOperandsWith]
+  status := "refuted for elements of several scalars: the printed store writes the components one after the other (Certified.InPlaceStore, InPlaceMap)"
 
 /-- An integer buffer was several unrelated things. Closed: it is its storage. -/
 def intBufferStorage : Gap where
