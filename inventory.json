@@ -168,7 +168,7 @@
   "module": "NumLean.Kernel.Host.Jit.Launch",
   "kind": "implemented_by",
   "gaps": ["in-place-launch"]},
- {"tests": 114,
+ {"tests": 117,
   "name": "NumLean.KernelLang.Host.Jit.launchWith",
   "module": "NumLean.Kernel.Host.Jit.Launch",
   "kind": "implemented_by",

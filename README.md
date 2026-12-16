@@ -147,7 +147,7 @@ difference refutes (`theorem%`), its layer, and where it is written (`here%`).
 |---|---|
 | `Host/Printed.lean` | hand-written kernels (integers, loops, small arrays, literals, 62 parameters) and one real operation per kernel, at `Float32` and `Float64`, against the semantics; a user primitive (refused) |
 | `Host/LibOps.lean` | every `LibOp` at its edges: u32 and u64 operations (division by zero, shifts by the width and more), conversions and literals, `ureal` of a u64 where a conversion through `double` rounds twice, `fma` at triples where `fma` in `double` rounds twice, `tanh` at its extremes; small arrays of integers |
-| `Host/Integers.lean` | the edges of 32 and 64 bits, about 10000 launches, with the width the test of a launch allows checked against the integers formed; the analysis that did not end, and nested loops, timed |
+| `Host/Integers.lean` | the edges of 32 and 64 bits, about 10000 launches, with the width the test of a launch allows checked against the integers formed; grids at and past 64 bits; the analysis that did not end, and nested loops, timed |
 | `Host/Fuzz.lean` | 250 random float-free seeds (201 kernels compiled), launched through the JIT against the semantics (`FuzzCmd.lean`) |
 | `Host/Powers.lean` | `x ^ n` for `n` from 0 to 9 and past the integers a float holds, in kernels, maps and scalars, the laws of squares and cubes at the four scalars, `‖x‖₂²`; elementary functions and powers of literals, in kernels and in plain compiled Lean |
 | `Host/Jit.lean` | thirty-four launches (the expressions that flags change among them) by the JIT against the semantics under an empty, a full, an exchanged, an overwritten and a truncated cache, other targets, no compiler, threads; 23 flags of clang and 19 of GCC one at a time; what the key of the disk does not see, the privacy of the directory; the truncated answers of the process; six thousand kernel objects in the table of kept kernels; first launches from twelve tasks |
@@ -157,7 +157,7 @@ difference refutes (`theorem%`), its layer, and where it is written (`here%`).
 | `Host/Forged.lean` | buffers of integers of every storage kind, the old forged forms (rejected) |
 | `Host/Hazards.lean` | kernels that reach run-time code (an instance, a `@[csimp]` lemma, a macro, recursion, names, an `initialize`): the launch must run the C of the object that it is given |
 | `Host/Maps.lean` | `Tensor.map`, `zipWith` of real and complex tensors below and above the size where they become a launch, and `maxEntry`/`minEntry`, against the Lean function; every fuzzed kernel into a fresh output over dirtied memory; `withUninit` sizes; a function constant for the logic through `fitsWord` on uninitialised memory |
-| `Host/InPlace.lean` | launches into the buffer of an input: elements of two and three scalars, `launchOperands` with shared operands and integers at the edges of 64 bits |
+| `Host/InPlace.lean` | launches into the buffer of an input: elements of two and three scalars, kernel objects that last (`Host.Jit.launchOneIn`), two outputs exchanged, `launchOperands` with shared operands and integers at the edges of 64 bits |
 | `Host/WorkGroups.lean` | work-group programs with shared arrays, within the rule of the code generator and outside it |
 | `Host/Tuning.lean` | the variable of the tuning table, which a program must ignore; the complex instances, their compiled kernels and the scatter-add against the generic loops, on one and seven threads, with and without the JIT; `#eval` at build time against the runner; shared operands of in-place updates |
 | `Host/Trusted.lean` | the rest of NumLean's `TRUSTED.md`: `floor`, `ceil`, `round`, `fma` against the model of floats, the fast literals, `AdaptiveFloat`, the generic loops along strides, transposed and broadcast axes, views and blocks, `floorIn` with the proof of its precondition, the stop without compiled code, ten tasks with teams of 1, 2, 7 and 64 threads |
@@ -171,9 +171,11 @@ difference refutes (`theorem%`), its layer, and where it is written (`here%`).
 
 The tests launch a kernel by one function (`launch`, `Util.lean`): into an output with contents, and twice into a fresh one by a kernel object
 that lasts as long as the process, which is served the second time by one call of C (`Host.Jit.launchOne`), against the semantics. It also
-reads the verdict of the entry in C: one that is less safe than `Host.verdict` is a refutation, and a kernel for which there is no code, in a process
-that has a JIT, is an error, so that no test holds because the interpreter ran. The tests of other routes (maps, tensor algebras, `uninit/*`) compare
-what the library itself calls. A device without `fp64` (Intel's Iris Xe) runs the `Float32` half of a test; tests that are about `Float64` alone are
+reads the verdict of the entry in C (`ranAs`): one that is less safe than `Host.verdict` is a refutation; a kernel that the logic would run in C and that
+has no code, in a process whose JIT works, is an error; a launch that the C refuses and the logic allows is said in the detail. The kernels launched
+in place, on operands and into memory that is not initialised are asked the same. **Not seen**: a failed compilation in the tests of what the library itself
+launches (`maps/*`, `powers/maps`, `powers/literal/of-fn`, `in-place/components-complex`, `in-place/shared-operand`, the tensor algebras), where a
+Lean loop or the interpreter takes its place silently. A device without `fp64` (Intel's Iris Xe) runs the `Float32` half of a test; tests that are about `Float64` alone are
 skipped.
 
 | Layer | The claim | A refutation is |
@@ -238,7 +240,7 @@ elaborate and are in the history: `ForgedCompiled`, `ForgedIntBuffer`, `UserPrim
 ## What was found so far
 
 On an Intel i7-1280P (AVX2, glibc 2.39) with its Iris Xe (OpenCL 3.0 NEO, no `fp64`), NumLean `1183feef`, NumLeanOpenCL
-`b755398`: of 253 tests 222 hold, 23 contradict a theorem, 5 differ under an assumption of the test, and 3
+`b755398`: of @T tests @H hold, @N contradict a theorem, @D differ under an assumption of the test, and 3
 need `fp64`. The runs on a Ryzen 9 9950X3D and an RTX 5070 Ti were of older libraries and other tests;
 their files are in the history.
 
@@ -256,8 +258,8 @@ beliefs about bytes and storages, below.
   w0[(gid * 2) + 1] = b0[((P)2 * (P)gid) + (P)0];
   ```
 
-  So `x.map fun z => make (im z) (re z)` gives the imaginary part twice. A part that is used twice is loaded before the stores and comes
-  out right. The OpenCL of a device has the same store. The assignment of a local small array (`assignArr`) computes all its components first.
+  So `x.map fun z => make (im z) (re z)` gives the imaginary part twice, and `make |z| (re z)` the modulus twice, though `re z` is used in both parts:
+  a second use loads again. Seen to be right is only a kernel that binds the parts to locals before its `return` (`swapLocal`). The OpenCL of a device has the same store. The assignment of a local small array (`assignArr`) computes all its components first.
 * **`work-groups/step-reads-its-stores`** (gap `codegen-issues`): in a work-group program a step reads the shared arrays as they were when
   it began, and the C stores at once. `Kernel.codegenIssues` names the programs where that differs, and `kernel_precompile` and the device
   refuse them; the JIT compiles them (`Host.Jit.findEntry` looks for the primitives of a user only). `s[lid] := s[(lid + 1) % 4]` on
@@ -266,7 +268,8 @@ beliefs about bytes and storages, below.
   `fitsWord`, whose belief is refuted by itself (`storage/lazy-storage/fits-word`).
 
 **Attacks that found nothing:** kernel objects in the table of kept kernels past its size, operands that are the same tensor as the output, integers and
-grids at and past 64 bits (the entry in C was never less safe than `Host.verdict`), kernels registered by modules, libraries of the cache
+grids at and past 64 bits (the entry in C was never less safe than `Host.verdict`; `in-place/operands`, `integers/grids`), launches in place in one call
+of C with the input held elsewhere and not (`in-place/lasting`), two buffers exchanged in place (`in-place/two-outputs`), kernels registered by modules, libraries of the cache
 that were exchanged, overwritten or cut off, first launches from twelve tasks, 42 settings of the flags of clang and GCC.
 
 **Documented by the libraries, and refuted here:**
