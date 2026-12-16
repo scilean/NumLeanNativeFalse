@@ -184,7 +184,7 @@ elab "target% " id:ident : term => do
 
 /-- `trusted% f "how"`: a declaration that is trusted in a way Lean's attributes do not show, with the words for
 it. Not everything trusted carries `@[implemented_by]` or `@[extern]`: an attribute of a library that attaches
-code (`kernel_extern`), a printer whose output is compiled and run, a string that a backend prints (`FnSpec.prim`), a
+code (`kernel_precompile`), a printer whose output is compiled and run, a string that a backend prints (`FnSpec.prim`), a
 constructor whose fields a run-time body believes (`AnyBuf.ints`). Only the existence of `f` is checked. -/
 elab "trusted% " id:ident how:str : term => do
   let n ← realizeGlobalConstNoOverloadWithInfo id

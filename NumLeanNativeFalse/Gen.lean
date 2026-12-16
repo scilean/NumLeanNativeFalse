@@ -120,7 +120,7 @@ def leafReal (Γ : List Ty) (s : UInt64) : Expr S Γ .real :=
   | _ => oneOf s 3 (.load V.b2 V.gid) vs
 
 /-! Structural recursion on the depth, not `partial`: a `partial` function is an opaque constant with an
-`implemented_by`, and `@[kernel_extern]` refuses a kernel whose definition reaches one. -/
+`implemented_by`, and the elaborator could not unfold a kernel whose definition reaches one. -/
 
 mutual
 

@@ -13,7 +13,7 @@ in a lambda to it. What can differ is trusted: the C of the kernel, the one of t
   (`2^24 + 1`, `2^53 + 1`, `2^64`, `2^70`, `2^1024`), on floats of every kind, negative bases, `±0`, `±1`, NaN;
 * `powers/literals`: powers and elementary functions of literals inside a kernel, which a C compiler folds when it
   is let (with other bits than the C library: it computes `powf` in double precision);
-* `powers/maps`: the same powers through the lambda of `Tensor.map`, `Tensor.cmap`;
+* `powers/maps`: the same powers through the lambda of `Tensor.map`;
 * `powers/laws`: `x ^ 2 = x * x`, `x ^ 3 = x * x * x` at `Float64`, `Float32`, `Complex64`, `Complex32`, with the
   exponent a literal, a `Nat` known at run time, an `Int`;
 * `powers/rnorm-sq`: `‖x‖₂²` at the scalars, the pairs, the functions, the small tensors and the tensors against
