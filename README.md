@@ -111,7 +111,7 @@ named with `trusted%` in the gaps.
 | `int-buffer-storage` | believed data | the integers the C reads are the ones the semantics reads, and are inside the buffer | **closed** (689934b8, 4996648) |
 | `machine-integers` | analysis | the machine integers chosen for a launch behave like `Int`, and choosing them ends | open (the analysis ends since 914bfce7) |
 | `compile-flags` | configuration | the C of a kernel is compiled without contraction or reassociation | open (every flag tried gives the right bits, is refused or stops the program) |
-| `wide-build` | configuration | the build of a kernel for AVX-512 gives the bits of the plain build | open |
+| `wide-build` | configuration | the build of a kernel for the widest vectors of the CPU gives the bits of the plain build | open |
 | `tuning-tables` | configuration | the dispatches on the tuning table do not depend on the process | **closed** (a literal of the build) |
 | `map-code` | printed code | maps compiled at the call site and the compiled folds of the maximum give the Lean function's bits | open for reals; complex maps: see `in-place-launch` |
 | `uninit-storage` | attached code | a function proved independent of a buffer's contents gives on uninitialised memory its value on zeros | open |
@@ -238,11 +238,12 @@ elaborate and are in the history: `ForgedCompiled`, `ForgedIntBuffer`, `UserPrim
 ## What was found so far
 
 On an Intel i7-1280P (AVX2, glibc 2.39) with its Iris Xe (OpenCL 3.0 NEO, no `fp64`), NumLean `1183feef`, NumLeanOpenCL
-`b755398`: of @T tests @H hold, @N contradict a theorem, @D differ under an assumption of the test, and @S
+`b755398`: of 253 tests 222 hold, 23 contradict a theorem, 5 differ under an assumption of the test, and 3
 need `fp64`. The runs on a Ryzen 9 9950X3D and an RTX 5070 Ti were of older libraries and other tests;
 their files are in the history.
 
-**The findings of the last run on the host are closed** by the one kernel launch: the table above.
+**The findings of the last run about the code of the host are closed** by NumLean (the table above). What stays of it on the host are the
+beliefs about bytes and storages, below.
 
 **New findings** (compiled code against a theorem; nothing assumed):
 
@@ -283,8 +284,9 @@ on the Iris Xe, though both are its built-ins (`device/fn-device-mode`, `device/
 size and the time in seconds of the compiler, `PATH` and `LD_LIBRARY_PATH`: a compiler that reads its flags from a file of the home directory
 (`jit/cache/home`; documented), or one replaced by a file of the same size within the same second (`jit/cache/same-time`), gets the libraries of the other.
 
-**Retired with the kernel launch**: `config/wide` for AVX-512 compares the build for `avx2,fma` that the JIT makes; `forged/compiled-*` (there is no
-`Host.Compiled` to forge); `fuzz/*` has three groups of seeds launched by one function in place of kernels compiled with the package.
+**Changed with the kernel launch**: `config/wide/*` compare the build for the widest vectors of the CPU, on this one `avx2,fma`, so the build
+for AVX-512 had no run; gone are `forged/compiled-*` (there is no
+`Host.Compiled` to forge); `fuzz/*` launch by the JIT in place of code compiled with the package.
 
 ## Add a test
 
