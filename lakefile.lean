@@ -14,10 +14,10 @@ package NumLeanNativeFalse where
 
 -- NumLean at the tag `v4.37.0-rc2` (1183feef), the commit NumLeanOpenCL requires. The tests import NumLean
 -- directly, so it is required here too, at the same commit.
-require NumLean from git "git@github.com:scilean/NumLean.git" @ "v4.37.0-rc2"
+require NumLean from git "https://github.com/scilean/NumLean.git" @ "v4.37.0-rc2"
 
 -- The OpenCL backend: NumLean's kernel language launched on a device (the tag `v4.37.0-rc2`, b755398).
-require NumLeanOpenCL from git "git@github.com:scilean/NumLeanOpenCL.git" @ "v4.37.0-rc2"
+require NumLeanOpenCL from git "https://github.com/scilean/NumLeanOpenCL.git" @ "v4.37.0-rc2"
 
 /-- The native library of NumLeanOpenCL (built in its package), for executables. -/
 def nativeLinkArgs : Array String :=
