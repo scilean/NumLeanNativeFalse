@@ -107,7 +107,7 @@ named with `trusted%` in the gaps.
 | `registered-kernels` | configuration | the code that a module registers for a text is the code of that text | open |
 | `kernel-memo` | attached code | what a launch keeps of a kernel is used for equal kernels only | open |
 | `codegen-issues` | analysis | a kernel that the code generator cannot print as its semantics runs no compiled code | **refuted** on the host |
-| `in-place-launch` | attached code | a launch into the buffer of an input gives the result from the old contents and changes no other tensor | **refuted** for elements of several scalars |
+| `in-place-launch` | attached code | a launch into the buffer of an input gives the result from the old contents and changes no other tensor | **refuted** for elements of several scalars, on the host and on the device |
 | `int-buffer-storage` | believed data | the integers the C reads are the ones the semantics reads, and are inside the buffer | **closed** (689934b8, 4996648) |
 | `machine-integers` | analysis | the machine integers chosen for a launch behave like `Int`, and choosing them ends | open (the analysis ends since 914bfce7) |
 | `compile-flags` | configuration | the C of a kernel is compiled without contraction or reassociation | open (every flag tried gives the right bits, is refused or stops the program) |
@@ -126,7 +126,7 @@ named with `trusted%` in the gaps.
 | `element-size` | believed data | the element size the compiled `Buffer` reads multiply by is the element's size | **closed** (515d99fe) |
 | `storage-in-memory` | attached code | every storage has fewer elements than a machine word addresses | belief (515d99fe) |
 | `write-flat-range` | attached code | `HasFlatRepr.writeFlat` writes only what its logical body writes | **closed** (515d99fe) |
-| `device-text` | printed code | the OpenCL printed for a kernel, launched by NumLeanOpenCL, computes its semantics | **refuted** for elements of several scalars in place |
+| `device-text` | printed code | the OpenCL printed for a kernel, launched by NumLeanOpenCL, computes its semantics | open; into the buffer of an input: see `in-place-launch` |
 | `refused-launch` | error handling | a device that refuses or cannot run a launch stops the program | **closed** (4996648) |
 | `fresh-output` | analysis | an output not filled before a launch is stored entirely by it | open |
 | `launch-memo` | believed data | the decisions and the text kept for a kernel are the launched kernel's | open |
@@ -172,10 +172,13 @@ difference refutes (`theorem%`), its layer, and where it is written (`here%`).
 The tests launch a kernel by one function (`launch`, `Util.lean`): into an output with contents, and twice into a fresh one by a kernel object
 that lasts as long as the process, which is served the second time by one call of C (`Host.Jit.launchOne`), against the semantics. It also
 reads the verdict of the entry in C (`ranAs`): one that is less safe than `Host.verdict` is a refutation; a kernel that the logic would run in C and that
-has no code, in a process whose JIT works, is an error; a launch that the C refuses and the logic allows is said in the detail. The kernels launched
+has no code, in a process whose JIT works, is an error, unless NumLean itself lists it as one that it cannot print (`Host.textIssues`: today
+`work-groups/step-reads-its-stores`, which is compared all the same); a launch that the C refuses and the logic allows is said in the detail. The kernels launched
 in place, on operands and into memory that is not initialised are asked the same. **Not seen**: a failed compilation in the tests of what the library itself
 launches (`maps/*`, `powers/maps`, `powers/literal/of-fn`, `in-place/components-complex`, `in-place/shared-operand`, the tensor algebras), where a
-Lean loop or the interpreter takes its place silently. A device without `fp64` (Intel's Iris Xe) runs the `Float32` half of a test; tests that are about `Float64` alone are
+Lean loop or the interpreter takes its place silently; `trusted/pool` and `jit/generic` count the kernels compiled for them. A test that is only
+about compiled launches (`in-place/*` but the two named, `integers/grids`, `fuzz/*`, `uninit/fresh-outputs`, `jit/settings`, `jit/concurrent`, …) is
+skipped in a process without a JIT; the others say `no JIT`. A device without `fp64` (Intel's Iris Xe) runs the `Float32` half of a test; tests that are about `Float64` alone are
 skipped.
 
 | Layer | The claim | A refutation is |
@@ -188,7 +191,8 @@ skipped.
 
 ## Outcomes and labels
 
-`holds`: no difference on the inputs tried. A difference is labelled
+`holds`: no difference on the inputs tried. `error`: nothing was compared (a kernel that did not compile, a process without an answer, a count of
+compilations that is not the expected one). `skipped`: the test does not apply here. A difference is labelled
 
 * **`native ⊢ False`** when the test assumes nothing it does not prove and its layer is 0 to 3: compiled code
   contradicts a theorem of the library;
@@ -240,7 +244,7 @@ elaborate and are in the history: `ForgedCompiled`, `ForgedIntBuffer`, `UserPrim
 ## What was found so far
 
 On an Intel i7-1280P (AVX2, glibc 2.39) with its Iris Xe (OpenCL 3.0 NEO, no `fp64`), NumLean `1183feef`, NumLeanOpenCL
-`b755398`: of 256 tests 225 hold, 23 contradict a theorem, 5 differ under an assumption of the test, and 3
+`b755398`: of @T tests @H hold, @N contradict a theorem, @D differ under an assumption of the test, and 3
 need `fp64`. The runs on a Ryzen 9 9950X3D and an RTX 5070 Ti were of older libraries and other tests;
 their files are in the history.
 
