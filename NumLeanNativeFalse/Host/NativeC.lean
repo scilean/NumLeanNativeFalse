@@ -5,7 +5,7 @@ import NumLeanNativeFalse.Storage
 
 `nativeC` reads `fitsWord` of the lazy storage of `2 ^ 64` units (`Storage.lean`), which is false for the logic
 (`nativeC_eq`) and the constant `true` at run time (NumLean's documented belief, `storage-in-memory`). The kernels
-of `Host/Cert.lean` reach it by every route that `@[kernel_extern]` might not follow.
+of `Host/Hazards.lean` reach it by every route that the attribute `@[kernel_extern]` of NumLean rc2 might not have followed.
 -/
 
 namespace NumLeanNativeFalse.CertRoute

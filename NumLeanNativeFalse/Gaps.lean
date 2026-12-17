@@ -8,13 +8,11 @@ every declaration it involves, and its status (`Gap.status`): `open`, `belief` (
 belief that remains; the tests show where it ends), or `closed by …` (the bad input no longer elaborates or now
 agrees, and its tests check that).
 
-NumLean's host backend has **one trusted declaration**, `Host.Compiled.trustedCall`: logically the reference semantics
-of one output of a launch (`Kernel.evalTensorAt`), at run time one call of the C that `@[kernel_extern]` printed
-from the kernel and compiled into the C of the module that tags it. Since NumLean `689934b8` its inputs are tied to
-what it trusts by construction: a `Host.Compiled` carries a `Host.Cert` (an opaque type that only trusted code
-inhabits), a buffer of integers is its storage (`IntStore`), and a backend prints only the closed set of library
-primitives `LibOp`. The gaps below are what is left: what the C is, who made the certificate, which integers and
-which flags, and what the dispatch around the compiled kernels promises.
+NumLean's host backend launches a kernel in one way (NumLean `4b57c87f`): the trusted declarations `Host.Jit.launchWith`,
+`launchNewWith` and `launchOperandsWith` are logically the reference semantics of the kernel; at run time they call C that
+NumLean prints from the kernel (`Host.Jit.text`: the body, and an entry that reads the Lean objects of the launch and
+tests it). The C is compiled with a module and registered under its text, or compiled when the program runs. Before that,
+`@[kernel_extern]` printed and certified the C of a kernel when a module was built; the gaps of its certificate are closed.
 -/
 
 namespace NumLeanNativeFalse.Gaps
@@ -24,16 +22,15 @@ open NumLean
 /-- The C text of a kernel is the output of a printer. -/
 def printedC : Gap where
   id := "printed-c"
-  claim := "The C that @[kernel_extern] prints for a kernel, compiled with NumLean's flags, computes what the kernel means in Lean"
+  claim := "The C that NumLean prints for a kernel computes what the kernel means in Lean"
   kind := "printed code"
-  doc := "Kernel.toHostC is safe Lean that builds a string; the C compiler compiles it into the module, and \
-    Host.Compiled.trustedCall runs it in place of Kernel.evalTensorAt. Nothing relates the text to the semantics: \
-    the integer operations and their casts, the loops, the sharing of subexpressions, the bounds tests, the \
-    literals, the calls of the C library and the binding of the arguments (Host/Args.lean) are tested, not proved."
-  decls := [target% KernelLang.Host.Compiled.trustedCall,
-    trusted% KernelLang.Kernel.toHostC "its output is compiled into the module and run",
-    trusted% KernelLang.Host.externText "the text of the extern around the kernel",
-    trusted% KernelLang.Host.bufReal "reads the arguments of the C from a launch"]
+  doc := "Host.Jit.text is safe Lean that builds a string; a C compiler compiles it, and the launch runs it in place of \
+    Kernel.evalTensorAt. Nothing relates the text to the semantics: the integer operations and their casts, the loops, the \
+    sharing of subexpressions, the bounds tests, the literals, the calls of the C library, and the entry, which reads the \
+    parameters, the buffers and the grid from the Lean objects of the launch (Host.Jit.entryPiece), are tested, not proved."
+  decls := [target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchNewWith,
+    trusted% KernelLang.Host.bodyText "its output is compiled and run",
+    trusted% KernelLang.Host.Jit.entryPiece "its output reads Lean's objects and tests the launch"]
 
 /-- A primitive made by a user had its own C text. Closed: a backend prints only `LibOp`. -/
 def userPrimitive : Gap where
@@ -43,10 +40,9 @@ def userPrimitive : Gap where
   doc := "Before NumLean 689934b8, Expr.call took a FnSpec whose C template (prim) a user wrote and the code \
     generator printed verbatim. Now a primitive (Prim) has no text of its own: a backend prints only the closed set \
     LibOp, a Prim with lib := some op carries lib_spec : op.Means spec, and a primitive with lib := none is \
-    reported by Kernel.codegenIssues, refused by @[kernel_extern] and runs the semantics on both backends."
+    reported by Kernel.codegenIssues, refused by kernel_precompile and runs the semantics on both backends."
   decls := [trusted% KernelLang.Prim "a structure; lib_spec ties its meaning to a library operation",
-    trusted% KernelLang.Kernel.codegenIssues "names a primitive that no backend prints",
-    target% KernelLang.Host.Compiled.trustedCall]
+    trusted% KernelLang.Kernel.codegenIssues "names a primitive that no backend prints"]
   status := "closed by NumLean 689934b8 (LibOp), NumLeanOpenCL 4996648"
 
 /-- The text of every library primitive computes its meaning. -/
@@ -61,27 +57,68 @@ def libOpText : Gap where
   decls := [trusted% KernelLang.LibOp.tag "the template a backend prints",
     trusted% KernelLang.LibOp.spec "the meaning the semantics computes",
     trusted% KernelLang.Codegen.primC "prints the template of a primitive",
-    target% KernelLang.Host.Compiled.trustedCall]
+    target% KernelLang.Host.Jit.launchWith]
 
-/-- A value of `Host.Compiled` is believed to come from the attribute. -/
+/-- A compiled kernel was believed to come from the attribute. Closed: the attribute and its certificate are gone. -/
 def compiledProvenance : Gap where
   id := "compiled-provenance"
-  claim := "Every Host.Compiled value that reaches a launch was made by @[kernel_extern] for its kernel"
+  claim := "The code that a launch runs is the code of the kernel that it names"
   kind := "believed data"
-  doc := "Host.Compiled has a field cert : Host.Cert k R call32 call64 wide, an opaque type without a constructor, \
-    indexed by the kernel and the calls (NumLean 689934b8): a Compiled made by hand without a certificate does not \
-    elaborate, one by choice is noncomputable. The documented belief that remains: every Host.Cert is made by \
-    @[kernel_extern], i.e. no program declares an @[extern], @[implemented_by] or unsafe constant of that type of \
-    its own. The attribute's own certificate certifies the kernel as the logic sees it, while the C is printed from \
-    the kernel as the elaborator computes it. Since NumLean 914bfce7 the attribute refuses a kernel whose definition \
-    reaches an implemented_by or extern constant (Host.Attr.runtimeHazards). Its walk was closed in rc2 for names, \
-    fuel and initializers; it skips a constant of Lean's own library before it looks for the constant's @[csimp] \
-    replacement, and sees the replacements that are active where the attribute stands, not a local one."
-  decls := [trusted% KernelLang.Host.Compiled "a structure whose fields store believes",
-    trusted% KernelLang.Host.Cert "an opaque type inhabited only by trusted code",
-    trusted% KernelLang.Host.Attr.runtimeHazards "the walk that refuses kernels reaching run-time code",
-    target% KernelLang.Host.Compiled.trustedCall]
-  status := "belief (NumLean 689934b8: Host.Cert); the walk of rc2 has two bypasses (@[csimp])"
+  doc := "@[kernel_extern] printed the C of a kernel as the elaborator computed it and certified it (Host.Cert) for the kernel of \
+    the logic. Where a constant of the kernel had another value in compiled code (fitsWord, @[csimp], an initializer), the two \
+    were two kernels and a launch proved False. NumLean 4b57c87f deleted the attribute, Host.Compiled, Host.Cert and the walk \
+    that looked for such constants: now a launch prints the kernel that it is given, when it is launched, and finds code by that \
+    text (gap registered-kernels)."
+  decls := [target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchNewWith,
+    trusted% KernelLang.Host.Jit.Prepared "a kernel with the cell of its code: the cell is proved to be the one of the kernel"]
+  status := "closed by NumLean 4b57c87f (@[kernel_extern] and its certificate deleted)"
+
+/-- A module compiles the text of a kernel and registers its address. -/
+def registeredKernels : Gap where
+  id := "registered-kernels"
+  claim := "The code that a module registers for a text of a kernel is the code of that text"
+  kind := "configuration"
+  doc := "kernel_precompile and @[jit_precompile] compile the pieces of the text of a kernel with the C of the module, and an \
+    initializer puts the address of the entry into the table of the process under the whole text (Host.Jit.registerText). A \
+    launch that prints the same text runs it. Believed: the two pieces compiled with the flags of the package, after lean.h in \
+    the place of the JIT's prelude, are the text; and no unsafe code of a program registers another address."
+  decls := [trusted% KernelLang.Host.Jit.registerText "unsafe: the address must be the one of the entry of the text",
+    trusted% KernelLang.Host.Jit.registerEntry "compiles the pieces of the text with the module",
+    trusted% KernelLang.Host.Jit.onceText "the macro that keeps one of the two copies that Lean writes of the text",
+    target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchNewWith]
+
+/-- The compiled code of a launch compares the objects of kernels and keeps what it made of them. -/
+def kernelMemo : Gap where
+  id := "kernel-memo"
+  claim := "What a launch keeps of a kernel is used for equal kernels only"
+  kind := "attached code"
+  doc := "Prepared.ofKernelMemo and Kernel.memoNamed keep the value that they computed for an object, in a table of the runtime, and give \
+    it back for an object of the same structure (c/numlean_jit.c compares the graphs of two objects: their scalars, their big \
+    integers, their strings; a closure by its code and what it captured). Believed: objects that it takes for equal are equal values."
+  decls := [target% KernelLang.Host.Jit.Prepared.ofKernelMemo, target% KernelLang.Kernel.memoNamed]
+
+/-- Some kernels have no right C, and something must say so before they are launched. -/
+def codegenIssues : Gap where
+  id := "codegen-issues"
+  claim := "A kernel that the code generator cannot print as its semantics (Kernel.codegenIssues) runs no compiled code"
+  kind := "analysis"
+  doc := "Kernel.codegenIssues lists what the printed code would not compute: a step that reads a shared array it stores to, a shared array of \
+    bool, primitives of a user. The device asks for it (Kernel.devPlan). On the host kernel_precompile does (Host.textIssues); the JIT, which \
+    serves every launch since NumLean 4b57c87f, looks for the primitives of a user only (Host.Jit.findEntry)."
+  decls := [target% KernelLang.Host.Jit.launchWith, trusted% KernelLang.Host.Jit.findEntry "compiles the text of a kernel without the check"]
+  status := "refuted on the host for a step that reads a shared array it stores to (Certified.SharedStep)"
+
+/-- A launch may write into the storage of an input. -/
+def inPlaceLaunch : Gap where
+  id := "in-place-launch"
+  claim := "A launch that stores into the buffer of an input changes no other tensor and gives the result of the launch from the old contents"
+  kind := "attached code"
+  doc := "Kernel.runInPlace, runAllInPlace and updateVia launch on the storage of an input when the caller proves Kernel.InPlaceAll. The \
+    C writes there when nothing else holds the storage and copies it first otherwise (numlean_jit_finish, launch_one_in, \
+    launch_on): that it counts the references rightly, also when the same tensor is another input of the launch, is believed. A device launch \
+    stores into the buffer of an input in the same way, by OpenCL from the same printer."
+  decls := [target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchOperandsWith]
+  status := "refuted for elements of several scalars: the printed store writes the components one after the other (Certified.InPlaceStore, InPlaceMap)"
 
 /-- An integer buffer was several unrelated things. Closed: it is its storage. -/
 def intBufferStorage : Gap where
@@ -98,88 +135,84 @@ def intBufferStorage : Gap where
     trusted% KernelLang.IntStore "the storage: the elements and the length of a buffer of integers",
     trusted% KernelLang.Host.storesOK "the storage kinds the host text reads",
     trusted% KernelLang.DevInts "an opaque handle of a device buffer, indexed by its contents",
-    target% KernelLang.Host.Compiled.trustedCall]
+    target% KernelLang.Host.Jit.launchWith]
   status := "closed by NumLean 689934b8, NumLeanOpenCL 4996648 (belief: a CLBuffer holds its toBuffer)"
 
 /-- The integers of the semantics have no bound; the C has 32 or 64 bits. -/
 def machineIntegers : Gap where
   id := "machine-integers"
-  claim := "The 32-bit or 64-bit integers chosen for a launch behave like Lean's unbounded integers, and choosing them ends"
+  claim := "The 64-bit integers of the code of a launch behave like Lean's unbounded integers, and deciding that ends"
   kind := "analysis"
-  doc := "`int` is the mathematical integers. A launch runs the C with machine integers when the test of its plan \
+  doc := "`int` is the mathematical integers. A launch runs the C with 64-bit integers when its test \
     bounds every integer of the kernel (a polynomial in the numbers of the launch), and the semantics otherwise; \
-    that this test is sound is proved (Host.Lemmas.test_sound). Not proved: that the printed C is the machine \
+    that the test of the logic (Host.verdict) is sound is proved. Not proved: that the test that runs, C printed for each kernel \
+    with one flag for every overflow, is never less safe. Not proved: that the printed C is the machine \
     model (the casts through the unsigned type, the quotient and remainder helpers, the conversions to and from \
-    reals and unsigned integers, the literals), and that computing the plan ends. The plan is computed when the \
-    attribute is given (the build) and at the first launch (the program). Since NumLean 914bfce7 the analyses form \
+    reals and unsigned integers, the literals), and that computing the plan ends. The plan is computed at \
+    the first launch, and when a module registers the kernel. Since NumLean 914bfce7 the analyses form \
     polynomials of bounded size only (Bound.Poly.small), so they end; the kernel that did not end answers none."
   decls := [trusted% KernelLang.Kernel.bound "computed for every kernel; nothing says it ends",
     trusted% KernelLang.Host.Plan.of "the plan of a kernel, computed at the first launch",
-    trusted% KernelLang.Kernel.toHostC "prints the integer operations",
-    target% KernelLang.Host.Compiled.trustedCall]
+    trusted% KernelLang.Host.Jit.entryPiece "prints the test of a launch in C",
+    target% KernelLang.Host.Jit.launchWith]
   status := "open (the analysis ends since NumLean 914bfce7)"
 
-/-- The C of a kernel is compiled with the flags of whoever tags it. -/
+/-- The C of a kernel is compiled by whatever compiler and flags the process or the package has. -/
 def compileFlags : Gap where
   id := "compile-flags"
   claim := "The C of a kernel is compiled without contraction or reassociation of floating-point expressions"
   kind := "configuration"
-  doc := "The C of a kernel lives in the C of the module that gives @[kernel_extern], so it is compiled with that \
-    package's moreLeancArgs, not NumLean's, and the assumption of Host.Compiled.trustedCall says it computes IEEE 754 \
-    arithmetic as written. The text defends itself (Dialect.hostGuards): pragmas of clang against contraction and \
-    reassociation; a preprocessor error under -ffast-math, -ffinite-math-only and excess precision; a probe at the \
-    first launch that stops the program under flags that no macro announces (-ffp-contract=fast, GCC's default, \
-    -fno-signed-zeros, …) and under an FPU that flushes subnormals. The probe computes + - * / and comparisons: a \
-    flag that changes which library function a loop calls (-fveclib=libmvec -fno-math-errno) passes it. So does \
-    -fno-signed-zeros of GCC, one of those it is for: GCC folds the probe's own signbit(z + 0.0)."
-  decls := [target% KernelLang.Host.Compiled.trustedCall,
-    trusted% KernelLang.Kernel.toHostC "its output is compiled with the flags of the tagging package"]
-  status := "narrowed (refused at compile time or at the first launch); open for vector libraries of elementary functions and for -fno-signed-zeros of GCC"
+  doc := "The C of a registered kernel lives in the C of the module that registers it, so it is compiled with that package's \
+    moreLeancArgs; the JIT runs NUMLEAN_CC with flags of its own. The text defends itself (Dialect.hostGuards): pragmas of clang \
+    against contraction and reassociation; a preprocessor error under -ffast-math, -ffinite-math-only and excess precision; a \
+    probe that stops the program under flags that no macro announces (-ffp-contract=fast, -fno-signed-zeros, …) and under an FPU \
+    that flushes subnormals. The elementary functions are calls of the C library whose operands and results are hidden from the \
+    compiler (Dialect.hostElementary, NumLean e832bf97, fe9a4fad), so no vector library can take their place."
+  decls := [target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchNewWith,
+    trusted% KernelLang.Dialect.hostGuards "the text that refuses or detects flags",
+    trusted% KernelLang.Dialect.hostElementary "hides a call of the C library from the compiler"]
 
-/-- A kernel can have a second build for wider vectors, chosen at run time. -/
+/-- The text of a kernel is compiled for the widest vectors of the CPU. -/
 def wideBuild : Gap where
   id := "wide-build"
   claim := "The build of a kernel for wider vectors gives the bits of the plain build, and the CPU check is right"
   kind := "configuration"
-  doc := "@[kernel_extern (wide := \"avx512f\")] compiles the same text a second time under a target attribute \
-    (Host.pushTarget) and a launch runs it when Host.cpuSupports says the CPU has the target. Logically the two \
-    builds are one: store does not distinguish them. The C compiler may vectorise differently, and the CPU \
-    check is C."
-  decls := [trusted% KernelLang.Host.pushTarget "a target attribute around the second build",
-    trusted% KernelLang.Host.cpuSupports "asks the CPU, in C",
-    target% KernelLang.Host.Compiled.trustedCall]
+  doc := "The JIT compiles the text of a kernel under a target attribute for the widest of avx512f, avx2,fma and the default target that \
+    the CPU has, and a module registers builds for the targets that it names (kernel_precompile … (target …), @[jit_precompile]). \
+    Logically the builds are one. The C compiler may vectorise differently, and the CPU check is C."
+  decls := [target% KernelLang.Host.Jit.cpuSupports,
+    trusted% KernelLang.Host.Jit.cpuTargets "asks the CPU and the environment",
+    trusted% KernelLang.Host.Jit.textOf "the target attribute around the body", target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchNewWith]
 
 /-- The kernels compiled when a program runs. -/
 def jit : Gap where
   id := "host-jit"
   claim := "The code that the JIT finds, compiles or loads for a kernel computes the kernel"
   kind := "printed code"
-  doc := "Host.Jit.Prepared.launch is logically Kernel.evalTensorAt; at run time the text of the kernel (Host.Jit.text) is \
+  doc := "A launch is logically Kernel.evalTensorAt; at run time the text of the kernel (Host.Jit.text), when no module registered it, is \
     compiled by NUMLEAN_CC or the clang of the toolchain, loaded with dlopen, kept in a table of the process and in a \
     directory of the user, and called with its arguments in a context array. Believed: the text computes the kernel, a \
     library whose own copy of its text is the text was compiled from it, nobody else writes the directory \
-    (dirPrivate), the C test of a launch is Plan.test, the memo of kernel objects compares structures."
-  decls := [target% KernelLang.Host.Jit.Prepared.launch, target% KernelLang.Host.Jit.Prepared.launchOr,
-    target% KernelLang.Host.Jit.withBody, target% KernelLang.Host.Jit.Prepared.ofKernelMemo,
-    target% KernelLang.Host.Jit.loadChecked, target% KernelLang.Host.Jit.dirPrivate, target% KernelLang.Host.Jit.push64,
+    (dirPrivate)."
+  decls := [target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchNewWith,
+    target% KernelLang.Host.Jit.Prepared.ofKernelMemo, target% KernelLang.Host.Jit.loadChecked, target% KernelLang.Host.Jit.dirPrivate, target% KernelLang.Host.Jit.push64,
     trusted% KernelLang.Host.Jit.text "its output is compiled and run",
     trusted% KernelLang.Host.Jit.fnNames "the order of the table of functions of the C side",
     trusted% KernelLang.Host.Jit.diskKey "the key of a library on the disk"]
 
-/-- Constants of the logic whose value is a setting of the process. -/
+/-- Constants of the logic whose value is a setting of the process. Closed: actions, and truncated values. -/
 def processConstants : Gap where
   id := "process-constants"
   claim := "A constant of the logic has one value"
   kind := "configuration"
-  doc := "kernelServed, theTarget, Par.cap and Par.l3Bytes are opaque constants (a Bool, a String, two integers) whose compiled \
-    code asks the process: the compiler it found, NUMLEAN_JIT, NUMLEAN_JIT_TARGET, NUMLEAN_THREADS, the machine. NumLean's \
-    callers prove that the answer changes no value, and its documentation says that the answer may change. native_decide \
-    still proves an equation from each answer, and two answers are False. The tests show two answers of the first three; \
-    l3Bytes (the smallest L3 cache of the CPUs the process may use) is of the same kind and not tested. An action of BaseIO, or a value in a \
-    quotient that makes all answers equal (Trunc Bool), would not."
-  decls := [target% KernelLang.Host.Jit.kernelServed, target% KernelLang.Host.Jit.theTarget,
-    target% KernelLang.Host.Par.cap, target% KernelLang.Host.Par.l3Bytes]
-  status := "refuted (kernelServed, theTarget, Par.cap); l3Bytes is of the same kind, not tested"
+  doc := "kernelServed, theTarget, Par.cap and Par.l3Bytes were opaque constants (a Bool, a String, two integers) whose compiled code \
+    asked the process, and two answers of native_decide were False. Now what a launch asks of the machine is an action of BaseIO, \
+    or a truncated value (kernelCompiled : Trunc HasCode, Par.many : Trunc Bool, Host.machine : Trunc GemmMachine): the process \
+    answers, and all values of the type are equal, so a caller must prove that its result does not depend on the answer. Believed: \
+    the compiled code returns a value of the type."
+  decls := [target% KernelLang.Host.Jit.kernelCompiled, target% KernelLang.Host.Par.many, target% KernelLang.Host.machineOf,
+    target% KernelLang.Host.Par.threads]
+  status := "closed by NumLean e71a802c (theTarget), f583e7ad (kernelServed), 4b57c87f (Par.cap, Par.l3Bytes)"
 
 /-- The scalar functions of NumLean with code of their own. -/
 def scalarCode : Gap where
@@ -213,28 +246,24 @@ def threadPool : Gap where
   id := "thread-pool"
   claim := "A launch on a team of threads, alone or among others, gives the bits of the launch on one thread"
   kind := "attached code"
-  doc := "A kernel tagged parallel hands ranges of its groups to c/numlean_par.c. That every group runs once, before the launch returns, \
-    is part of the assumption of trustedCall."
-  decls := [target% KernelLang.Host.Compiled.trustedCall]
+  doc := "A large launch hands ranges of its groups to c/numlean_par.c. That every group runs once, before the launch returns, \
+    is part of the assumption of launchWith."
+  decls := [target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchNewWith]
 
-/-- A C compiler folds an elementary function of a literal when it builds a kernel. -/
+/-- A C compiler folded an elementary function of a literal. Closed: the compiler does not see the call. -/
 def literalCalls : Gap where
   id := "literal-calls"
   claim := "An elementary function of a literal is, in a kernel and in compiled Lean, the value that the C library gives at run time"
   kind := "printed code"
-  doc := "The semantics of exp, log, sin, cos, pow in a kernel is the function of the C library, called when the program \
-    runs. Codegen.elemArg puts the operands that read no memory behind the helper `opaque`, so that no compiler folds \
-    the call; OpenCL C has a k_opq for it, but on the host the helper is the identity (Dialect.hostC), in the belief \
-    that the compiler's constant is the library's. clang computes the constant of a float function in double precision \
-    and rounds it, and glibc's cosf, sinf, expf, logf, powf are not the rounded double functions: at cos 0.85, sin 0.68 \
-    (Float32) the two differ in the last bit. The same happens outside the kernels: NumLean compiles a float literal of a Lean definition to C that clang \
-    evaluates (FastLiterals), so Float32.cos 0.85 is folded there too. The JIT calls the functions through pointers and \
-    is right."
-  decls := [trusted% KernelLang.Codegen.elemArg "keeps a C compiler from folding the call; on the host it is the identity",
-    trusted% KernelLang.Dialect.hostC "prints `opaque` as its argument",
+  doc := "The semantics of exp, log, sin, cos, tanh, pow in a kernel is the function of the C library, called when the program \
+    runs. clang computes the constant of a float function in double precision and rounds it, and glibc's cosf, sinf, expf, logf, \
+    powf are not the rounded double functions: cos 0.85, sin 0.68 (Float32) differed in the last bit, in a precompiled kernel and in \
+    compiled Lean. Since NumLean e832bf97 and 1401408e the text of a kernel hides the operands and results of every such call from \
+    the compiler, and since 2808959f compiled Lean calls the C library for a constant too."
+  decls := [trusted% KernelLang.Dialect.hostElementary "hides a call of the C library from the compiler",
     trusted% FastLiterals.float32OfScientificFast "an inline extern: the literal is a constant for the C compiler",
-    target% KernelLang.Host.Compiled.trustedCall]
-  status := "refuted at Float32 (x86-64, glibc 2.39)"
+    target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchNewWith]
+  status := "closed by NumLean e832bf97, 1401408e (kernels), 2808959f (compiled Lean)"
 
 /-- The tuning tables were one opaque constant whose value depended on the environment. Closed: a literal. -/
 def tuningTables : Gap where
@@ -249,7 +278,7 @@ def tuningTables : Gap where
     NumLean's loops: there the bits must not move."
   decls := [trusted% KernelLang.Host.tensorRingOpsAuto32 "the instance of Float32: a dispatch on the tables",
     trusted% KernelLang.Host.Cx.tensorRingOpsAuto32 "the code of the instance of Complex32 (@[csimp]: equal to the loops)",
-    target% KernelLang.Host.Compiled.trustedCall]
+    target% KernelLang.Host.Jit.launchWith]
   status := "closed (the tables are a literal of the build)"
 
 /-- The bytes of a float are written by `memcpy`. -/
@@ -298,22 +327,16 @@ def writeFlatRange : Gap where
   decls := [target% HasFlatRepr.writeFlat]
   status := "closed by NumLean 515d99fe"
 
-/-- The tree of a lambda is compiled where `Tensor.map` is called, and the compiled folds of the maximum. -/
+/-- The element-wise maps are a Lean loop or a launch. -/
 def mapCode : Gap where
   id := "map-code"
-  claim := "The compiled code of Tensor.map, zipWith, cmap, czipWith (compiled at the call site) and of maxEntry, minEntry gives exactly the bits of the Lean function"
+  claim := "Tensor.map, zipWith, mapSum, mapMax, maxEntry and minEntry give exactly the bits of the Lean function, by the loop and by the launch"
   kind := "printed code"
-  doc := "Since NumLean 914bfce7, map_code compiles the tree that compile_map finds for the lambda of a call of \
-    Tensor.map at Float32, Float64 (cmap at Complex32, Complex64) with @[kernel_extern] where it is called, and \
-    registers it (Host.HasFamilyCode); maxEntry and minEntry fold with kernels of the library (Host.maxVar64, …). \
-    From the floor of the tuning keys map, zip, mapMax on, the compiled code runs; the run is proved to be the Lean \
-    function exactly (Host.Lemmas.toVector_mapRunFn₁, the left fold of ROps.max), through Host.Compiled.trustedCall: the C \
-    printed from the tree, compiled with the flags of the calling package."
-  decls := [trusted% KernelLang.Host.MapCode.compileAt "compiles the tree of a call site with @[kernel_extern]",
-    trusted% KernelLang.Host.HasFamilyCode "the registry of compiled families, by instance search",
-    trusted% KernelLang.Host.maxVar64 "the compiled fold of the maximum of the library",
-    target% KernelLang.Host.Compiled.trustedCall]
-  status := "open"
+  doc := "Since NumLean f583e7ad a map is a Lean loop below KernelOps.loopBelow entries and one launch from there on, of the kernel that \
+    compile_map finds for the lambda (KernelOps.loopOr, which asks the truncated kernelCompiled whether there is code). Both are \
+    proved to be the Lean function; the launch is the printed C."
+  decls := [trusted% KernelLang.KernelOps.loopOr "chooses the loop or the launch by the size and by a truncated answer",
+    target% KernelLang.Host.Jit.kernelCompiled, target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchNewWith]
 
 /-- A function that does not depend on the contents of a buffer runs on memory that is not initialised. -/
 def uninitStorage : Gap where
@@ -323,10 +346,10 @@ def uninitStorage : Gap where
   doc := "Buffer.withUninit m f hf (NumLean 914bfce7, Storage/Uninit.lean) is logically f of m * n zero bytes and at \
     run time f of a fresh allocation that is not written (Bytes.allocUninit). Sound when f's compiled code is its \
     logical body: the bytes, whatever they are, form some buffer of m elements, and hf says f gives the same on all. \
-    A launch into a fresh output (Host.Code.runNew, ElemKernel.runFlatHost) uses it with the proof Kernel.Covers \
-    that the kernel stores every entry; the C must then store every entry too."
+    A launch into a fresh output with the proof Kernel.Covers that the kernel stores every entry (Kernel.runNewCovered, so \
+    ElemKernel.runFlat) gets an output that is not written either; the C must then store every entry too."
   decls := [target% Buffer.withUninit, trusted% UninitStorage "the class of storages that run such a function",
-    trusted% KernelLang.Host.Code.runNew "a launch into memory that is not initialised"]
+    target% KernelLang.Host.Jit.launchNewWith]
   status := "open"
 
 end NumLeanNativeFalse.Gaps

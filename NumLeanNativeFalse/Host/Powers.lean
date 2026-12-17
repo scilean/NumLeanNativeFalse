@@ -13,7 +13,7 @@ in a lambda to it. What can differ is trusted: the C of the kernel, the one of t
   (`2^24 + 1`, `2^53 + 1`, `2^64`, `2^70`, `2^1024`), on floats of every kind, negative bases, `±0`, `±1`, NaN;
 * `powers/literals`: powers and elementary functions of literals inside a kernel, which a C compiler folds when it
   is let (with other bits than the C library: it computes `powf` in double precision);
-* `powers/maps`: the same powers through the lambda of `Tensor.map`, `Tensor.cmap`;
+* `powers/maps`: the same powers through the lambda of `Tensor.map`;
 * `powers/laws`: `x ^ 2 = x * x`, `x ^ 3 = x * x * x` at `Float64`, `Float32`, `Complex64`, `Complex32`, with the
   exponent a literal, a `Nat` known at run time, an `Int`;
 * `powers/rnorm-sq`: `‖x‖₂²` at the scalars, the pairs, the functions, the small tensors and the tensors against
@@ -37,7 +37,7 @@ def powK (n : Nat) : ElemKernel .real :=
   { sig := { params := [], bufs := [.real, .real] }, body := .ret (.runa (.npow n) (.load .here .gid)) }
 
 /-- One kernel per exponent. -/
-@[kernel_extern (members := 16)] def powF (r : Nat) : ElemKernel .real := powK (exps.getD r 0)
+def powF (r : Nat) : ElemKernel .real := powK (exps.getD r 0)
 
 /-- The literals under a power or an elementary function. -/
 def lits : List (Nat × Nat) := [(11, 1), (7, 1), (33, 1), (9999999, 7), (123, 2), (100000001, 8), (5, 1), (31, 1),
@@ -53,7 +53,7 @@ def litPowK (m e : Nat) : ElemKernel .real :=
       (at_ 3 (.runa .log c) (at_ 4 (.runa .sin c) (at_ 5 (.runa .cos c) (at_ 6 (.runa .sqrt c)
       (at_ 7 (.runa (.npow 3) c) (at_ 8 (.runa (.npow 100) (.runa .sqrt c)) (.runa (.npow 2) (.runa .exp c)))))))))))}
 
-@[kernel_extern (members := 12)] def litPowF (r : Nat) : ElemKernel .real :=
+def litPowF (r : Nat) : ElemKernel .real :=
   litPowK (lits.getD r (1, 0)).1 (lits.getD r (1, 0)).2
 
 /-- The bases where a power is special. -/
@@ -78,22 +78,16 @@ def kernelPowers (_ : Unit) : IO Outcome := do
   let n := 1024
   let mut os : List (String × Outcome) := []
   for r in List.range exps.length do
-    match powF.host32 r, powF.host64 r with
-    | some c32, some c64 =>
-      os := os ++ [(s!"Float32, n = {exps.getD r 0}", binary p32 (powF r) c32 rfl rfl (bases32 n) (bases32 n)),
-        (s!"Float64, n = {exps.getD r 0}", binary p64 (powF r) c64 rfl rfl (bases64 n) (bases64 n))]
-    | _, _ => os := os ++ [(s!"member {r}", .error "not compiled")]
+    os := os ++ [(s!"Float32, n = {exps.getD r 0}", binary p32 (powF r) rfl rfl (bases32 n) (bases32 n)),
+      (s!"Float64, n = {exps.getD r 0}", binary p64 (powF r) rfl rfl (bases64 n) (bases64 n))]
   return cases os
 
 def literalPowers (_ : Unit) : IO Outcome := do
   let n := 20
   let mut os : List (String × Outcome) := []
   for r in List.range lits.length do
-    match litPowF.host32 r, litPowF.host64 r with
-    | some c32, some c64 =>
-      os := os ++ [(s!"Float32, literal {lits.getD r (0, 0)}", binary p32 (litPowF r) c32 rfl rfl (bases32 n) (bases32 n)),
-        (s!"Float64, literal {lits.getD r (0, 0)}", binary p64 (litPowF r) c64 rfl rfl (bases64 n) (bases64 n))]
-    | _, _ => os := os ++ [(s!"member {r}", .error "not compiled")]
+    os := os ++ [(s!"Float32, literal {lits.getD r (0, 0)}", binary p32 (litPowF r) rfl rfl (bases32 n) (bases32 n)),
+      (s!"Float64, literal {lits.getD r (0, 0)}", binary p64 (litPowF r) rfl rfl (bases64 n) (bases64 n))]
   return cases os
 
 /-! ### Maps -/
@@ -122,7 +116,7 @@ clang folds `cosf(0.85f)` when it compiles: the `cos` of double precision, round
 `sinf`, `expf`, `logf` of glibc give another last bit. -/
 
 /-- `cos 0.85` in a compiled kernel: `Codegen.elemArg` puts the literal behind `opaque`, the identity on the host. -/
-@[kernel_extern] def cosLitK : ElemKernel .real := kernel% [x, y] => return cos(0.85)
+def cosLitK : ElemKernel .real := kernel% [x, y] => return cos(0.85)
 
 /-- `cos 0.85`, `sin 0.68`, … in a compiled Lean definition. NumLean compiles the literal to a constant that clang
 sees (`FastLiterals.float32OfScientificFast`), so clang folds the call too. -/
@@ -140,8 +134,8 @@ theorem scalarLits_eq : scalarLits () = scalarAt 0.85 0.68 6.2 0.9999999 0.05 :=
 def ofFnLit {n : Nat} (x : Float32^[n]) : Float32^[n] := Tensor.ofFnK fun i => x[i] * ROps.cos 0.85
 
 def kernelLit (_ : Unit) : IO Outcome := do
-  return cases [("Float32", binary p32 cosLitK cosLitK.host32 rfl rfl (bases32 8) (bases32 8)),
-    ("Float64", binary p64 cosLitK cosLitK.host64 rfl rfl (bases64 8) (bases64 8))]
+  return cases [("Float32", binary p32 cosLitK rfl rfl (bases32 8) (bases32 8)),
+    ("Float64", binary p64 cosLitK rfl rfl (bases64 8) (bases64 8))]
 
 def scalarLit (_ : Unit) : IO Outcome := do
   let got := scalarLits ()
@@ -159,7 +153,7 @@ def ofFnLitTest (_ : Unit) : IO Outcome := do
 
 /-- Powers of the real parts of a complex map (`RealMapExpr.npow`). -/
 def cpows64 {n : Nat} (x : Complex64^[n]) : Complex64^[n] :=
-  x.cmap fun z => RCOps.make (RCOps.re z ^ 2 + RCOps.im z ^ 3) (RCOps.im z ^ 5) * z
+  x.map fun z => RCOps.make (RCOps.re z ^ 2 + RCOps.im z ^ 3) (RCOps.im z ^ 5) * z
 def cpows64Ref {n : Nat} (x : Complex64^[n]) : Complex64^[n] :=
   Tensor.ofFn fun i => let z := x[i]; RCOps.make (RCOps.re z ^ 2 + RCOps.im z ^ 3) (RCOps.im z ^ 5) * z
 
@@ -251,43 +245,42 @@ def mk (loc name : String) (layer : Layer) (gap : Gap) (target : Target) (breaks
   { name := "powers/" ++ name, target, breaks, layer, gap, doc, run, loc }
 
 def hidden : List Test := [
-  mk here% "inner/maps" .exactCore Gaps.mapCode (trusted% KernelLang.Host.MapCode.compileAt "compiles the tree at the call site") none
+  mk here% "inner/maps" .exactCore Gaps.mapCode (trusted% KernelLang.KernelOps.loopOr "chooses the Lean loop or the launch") none
     "Maps with powers in this process." mapsInner,
-  mk here% "inner/rnorm-sq" .exactCore Gaps.mapCode (target% KernelLang.Host.Compiled.trustedCall) none
+  mk here% "inner/rnorm-sq" .exactCore Gaps.mapCode (target% KernelLang.Host.Jit.launchWith) none
     "Squared norms in this process." normInner]
 
 def tests : List Test := [
-  mk here% "kernel" .exactCore Gaps.printedC (target% KernelLang.Host.Compiled.trustedCall)
-    (some ``KernelLang.Host.Compiled.Lemmas.runAt_eq)
-    "x[gid] ^ n in a compiled kernel and in the JIT for n from 0 to 9, 2^24 + 1, 2^31, 2^53 + 1, 2^64, 2^70, 2^1024, on \
+  mk here% "kernel" .exactCore Gaps.printedC (target% KernelLang.Host.Jit.launchWith)
+    (some ``KernelLang.Kernel.Lemmas.run_eq)
+    "x[gid] ^ n in a compiled kernel for n from 0 to 9, 2^24 + 1, 2^31, 2^53 + 1, 2^64, 2^70, 2^1024, on \
     1024 bases of every kind (signed zeros, infinities, NaN, negative, subnormal, near 1), against the semantics \
     (products for n ≤ 3, the C library's pow above)." kernelPowers,
-  mk here% "literals" .exactCore Gaps.literalCalls (target% KernelLang.Host.Compiled.trustedCall)
-    (some ``KernelLang.Host.Compiled.Lemmas.runAt_eq)
-    "Powers, exp, log, sin, cos and sqrt of literals inside a kernel, precompiled and by the JIT: a C compiler that \
+  mk here% "literals" .exactCore Gaps.literalCalls (target% KernelLang.Host.Jit.launchWith)
+    (some ``KernelLang.Kernel.Lemmas.run_eq)
+    "Powers, exp, log, sin, cos and sqrt of literals inside a kernel: a C compiler that \
     folds the call when it builds the kernel computes powf in double precision and rounds twice." literalPowers,
-  mk here% "maps" .exactCore Gaps.mapCode (trusted% KernelLang.Host.MapCode.compileAt "compiles the tree at the call site")
-    (some ``Host.Lemmas.toVector_mapRunFn₁)
-    "x ^ n in the lambda of Tensor.map at Float64 and Float32 and of the real parts of Tensor.cmap at Complex64 \
+  mk here% "maps" .exactCore Gaps.mapCode (trusted% KernelLang.KernelOps.loopOr "chooses the Lean loop or the launch")
+    (some ``Tensor.Lemmas.map_eq_ofFn)
+    "x ^ n in the lambda of Tensor.map at Float64 and Float32 and of the real parts of Tensor.map at Complex64 \
     (MapExpr.npow, RealMapExpr.npow), against Tensor.ofFn of the same lambda, in processes with the default settings, \
     the JIT off, one thread and 7 threads." fun _ => under4 "powers/inner/maps",
-  { mk here% "literal/kernel" .plumbing Gaps.literalCalls (target% KernelLang.Host.Compiled.trustedCall)
-      (some ``KernelLang.Host.Compiled.Lemmas.runAt_eq)
-      "The kernel cos(0.85) precompiled with NumLean's own flags and by the JIT, against the semantics: at Float32 clang \
-      folds the call when it builds the kernel, in double precision." kernelLit
-    with certified := some "Certified.LiteralKernel" },
-  { mk here% "literal/scalar" .plumbing Gaps.literalCalls (trusted% FastLiterals.float32OfScientificFast "an inline extern: the literal is a constant for the C compiler")
+  mk here% "literal/kernel" .plumbing Gaps.literalCalls (target% KernelLang.Host.Jit.launchWith)
+      (some ``KernelLang.Kernel.Lemmas.run_eq)
+      "The kernel cos(0.85) against the semantics. Up to NumLean rc2 clang folded the call at Float32 when it built the kernel, in \
+      double precision: a proof of False (Certified.LiteralKernel), closed by NumLean e832bf97." kernelLit,
+  mk here% "literal/scalar" .plumbing Gaps.literalCalls (trusted% FastLiterals.float32OfScientificFast "an inline extern: the literal is a constant for the C compiler")
       (some ``scalarLits_eq)
       "Float32.cos 0.85, sin 0.68, exp 6.2, log 0.9999999, tanh 0.05 in a compiled Lean definition against the same \
-      functions at arguments known at run time: no kernel, only NumLean's literals." scalarLit
-    with certified := some "Certified.LiteralScalar" },
-  mk here% "literal/of-fn" .plumbing Gaps.literalCalls (target% KernelLang.Host.Compiled.trustedCall) none
+      functions at arguments known at run time: no kernel, only NumLean's literals. Up to NumLean rc2 clang saw through the literals and \
+      folded the calls: a proof of False (Certified.LiteralScalar), closed by NumLean 2808959f." scalarLit,
+  mk here% "literal/of-fn" .plumbing Gaps.literalCalls (target% KernelLang.Host.Jit.launchWith) none
     "Tensor.ofFnK fun i => x[i] * cos 0.85 at Float32 against cos at run time." ofFnLitTest,
   mk here% "laws" .exactCore Gaps.printedC (trusted% Float64.powNat "the compiled match on the exponent")
     (some ``LawfulRoundingROps.npow_two)
     "x ^ 2 = x * x, x ^ 3 = x * x * x, x ^ 0 = 1 at Float64, Float32, Complex64, Complex32, the exponent a literal, a Nat \
     and an Int known at run time, and ‖x‖₂² at the scalars and a pair against its definition, bit for bit." laws,
-  mk here% "rnorm-sq" .exactCore Gaps.printedC (target% KernelLang.Host.Compiled.trustedCall)
+  mk here% "rnorm-sq" .exactCore Gaps.printedC (target% KernelLang.Host.Jit.launchWith)
     (some ``Tensor.Lemmas.rnormSq_def)
     "‖x‖₂² of tensors of 1 to 2000003 entries against ⟪x, x⟫, and the same bits in processes with the default settings, \
     one thread, 7 threads and the JIT off (the parallel sum must not depend on the team)." norms]

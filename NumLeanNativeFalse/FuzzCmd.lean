@@ -1,34 +1,26 @@
 import NumLeanNativeFalse.Gen
-import NumLean.Kernel.Host.Extern.Attr
 
 /-!
-# `fuzz_kernels`: random kernels compiled when the module is compiled
+# Which random kernels are launched
 
-The C of a kernel exists only if a constant is tagged `@[kernel_extern]` when its module is compiled, so random
-kernels are made then, not when the tests run. `fuzz_kernels T s n` declares, for every seed `s, …, s + n - 1`,
-
-```lean
-@[kernel_extern] def T.k<seed> : ElemKernel .real := Gen.gKernel <seed>
-```
-
-and `T : List ((s : Nat) × Host.Code (Gen.gKernel s.toUInt64).toKernel Float32)`, the table of their compiled code
-at `Float32` (and `T.f64` at `Float64`), and `T.skipped : List (Nat × String)`, the seeds not compiled and why.
-
-**A seed is skipped** when the attribute would refuse its kernel (no bound of its integers, a text it does not
-print), or when computing that does not come back within three seconds: the attribute computes the bound of a
-kernel when the module is compiled, and for about one random kernel in 250 the analysis does not end (test
-`integers/analysis-ends`). The computation of a skipped seed is left running in a task of its own until the
-compiler exits.
+A seed names a random kernel (`Gen.gKernel`). Its C is compiled by the JIT when the tests launch it, so a table of random
+kernels is a list of seeds. **A seed is skipped** when no launch of its kernel can run C (no bound of its integers, a text that
+NumLean does not print), or when computing that does not come back within three seconds (up to NumLean `914bfce7` the analysis
+of about one random kernel in 250 did not end, test `integers/analysis-ends`); the computation of a skipped seed is left
+running in a task of its own.
 -/
 
 namespace NumLeanNativeFalse.FuzzCmd
 
-open Lean Elab Command NumLean NumLean.KernelLang
+open NumLean NumLean.KernelLang
 
-/-- What the attribute asks of a kernel, computed: a bound of its integers, a text, a plan. -/
+/-- The random kernel of a seed. -/
+def kernelOf (seed : Nat) : ElemKernel .real := Gen.gKernel (UInt64.ofNat seed)
+
+/-- What a launch asks of a kernel, computed: a bound of its integers, a text, a plan. -/
 def accepted (seed : Nat) : Bool :=
-  let k := (Gen.gKernel seed.toUInt64).toKernel
-  k.bound.isSome && (Host.textIssues k).isEmpty && (let p := Host.Plan.of k; p.same p)
+  let k := (kernelOf seed).toKernel
+  k.bound.isSome && (Host.textIssues k).isEmpty && (let p := Host.Plan.of k; p == p)
 
 /-- `f ()` in a task of its own, if it comes back within `ms` milliseconds. -/
 def withTimeout (ms : Nat) (f : Unit → Bool) : IO (Option Bool) := do
@@ -42,30 +34,15 @@ def withTimeout (ms : Nat) (f : Unit → Bool) : IO (Option Bool) := do
     | .error _ => return some false
   else return none
 
-syntax (name := fuzzKernels) "fuzz_kernels " ident num num : command
-
-@[command_elab fuzzKernels] def elabFuzzKernels : CommandElab
-  | `(fuzz_kernels $tbl:ident $s:num $n:num) => do
-    let mut e32 : Array Term := #[]
-    let mut e64 : Array Term := #[]
-    let mut skipped : Array Term := #[]
-    for i in [0:n.getNat] do
-      let seed := s.getNat + i
-      match ← liftIO (withTimeout 3000 fun _ => accepted seed) with
-      | some true =>
-        let base := tbl.getId ++ Name.mkSimple s!"k{seed}"
-        let nm := mkIdent base
-        let lit := Syntax.mkNumLit (toString seed)
-        elabCommand (← `(@[kernel_extern] def $nm : ElemKernel .real := Gen.gKernel (UInt64.ofNat $lit)))
-        e32 := e32.push (← `(⟨$lit, $(mkIdent (base ++ `host32))⟩))
-        e64 := e64.push (← `(⟨$lit, $(mkIdent (base ++ `host64))⟩))
-      | some false => skipped := skipped.push (← `(($(Syntax.mkNumLit (toString seed)), "refused")))
-      | none => skipped := skipped.push (← `(($(Syntax.mkNumLit (toString seed)), "analysis did not come back in 3 s")))
-    let f64 := mkIdent (tbl.getId ++ `f64)
-    let sk := mkIdent (tbl.getId ++ `skipped)
-    elabCommand (← `(def $tbl : List ((s : Nat) × Host.Code (Gen.gKernel (UInt64.ofNat s)).toKernel Float32) := [$e32,*]))
-    elabCommand (← `(def $f64 : List ((s : Nat) × Host.Code (Gen.gKernel (UInt64.ofNat s)).toKernel Float) := [$e64,*]))
-    elabCommand (← `(def $sk : List (Nat × String) := [$skipped,*]))
-  | _ => throwUnsupportedSyntax
+/-- The seeds `s, …, s + n - 1` whose kernels may run C, and the others with the reason. -/
+def seeds (s n : Nat) : IO (List Nat × List (Nat × String)) := do
+  let mut good := []
+  let mut skipped := []
+  for i in [0:n] do
+    match ← withTimeout 3000 fun _ => accepted (s + i) with
+    | some true => good := good ++ [s + i]
+    | some false => skipped := skipped ++ [(s + i, "refused")]
+    | none => skipped := skipped ++ [(s + i, "analysis did not come back in 3 s")]
+  return (good, skipped)
 
 end NumLeanNativeFalse.FuzzCmd

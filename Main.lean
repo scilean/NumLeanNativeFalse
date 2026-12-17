@@ -115,7 +115,7 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln e; return 2
   let tests := NumLeanNativeFalse.all ++ Misconfigured.tests
   if let some name := c.child then
-    match (tests ++ NumLeanNativeFalse.hidden ++ NumLeanNativeFalse.deviceHidden ++ Misconfigured.hidden).find? (·.name == name) with
+    match (tests ++ NumLeanNativeFalse.hidden ++ NumLeanNativeFalse.deviceHidden).find? (·.name == name) with
     | some t => return ← runChild t
     | none => IO.eprintln s!"no test {name}"; return 2
   let tests := match c.only with
@@ -148,10 +148,10 @@ def main (args : List String) : IO UInt32 := do
   let mut results : Array (Test × Outcome) := #[]
   let mut lastGroup := ""
   -- asked once: every question to Lake takes seconds
-  let asked ← if tests.any (·.name.startsWith "config/veclib/") then do
-      let a := match ← programUpToDate "nativefalse-veclib" with | some b => toString b | none => "unknown"
-      pure #[(askedVar "nativefalse-veclib", some a)]
-    else pure #[]
+  let mut asked : Array (String × Option String) := #[]
+  for (pre, program) in Misconfigured.programs do
+    if tests.any (·.name.startsWith pre) then
+      asked := asked.push (askedVar program, some (match ← programUpToDate program with | some b => toString b | none => "unknown"))
   for t in tests do
     let group := s!"target {t.target.name}, refutes {t.breaks.map toString |>.getD "(nothing: not a theorem)"}"
     if group != lastGroup then
