@@ -204,7 +204,7 @@ def tests : List Test := [
     that the caller reads again: the runtime writes into a device buffer in place only when it is exclusive (Lean's \
     reference count and the holders of a reinterpreted buffer), so the operand must keep its values." fun _ => do
     return sharedDevice (← hasFp64),
-  mk here% "in-place/components" .plumbing Gaps.deviceText
+  mk here% "in-place/components" .plumbing Gaps.inPlaceLaunch
     "x.map fun z => make (im z) (re z) and make (re z + 1) (re z) at CL Complex32, one launch that stores into the buffer of x, against \
     Tensor.ofFn of the same function on the host: the OpenCL stores the parts of an entry one after the other, as the C does."
     mapsInPlace,

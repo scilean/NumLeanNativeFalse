@@ -47,7 +47,7 @@ def runSeeds (s n : Nat) : IO Outcome := do
   let refused := (skipped.filter (·.2 == "refused")).map (·.1)
   let hung := (skipped.filter (·.2 != "refused")).map (·.1)
   let what := s!"{good.length} kernels, {ran} launches of C compared, {slow} ran the semantics; without a bound of their integers: {refused}"
-  if !hung.isEmpty then return .refuted s!"the analysis of the kernels of the seeds {hung} did not come back in 3 s; {what}"
+  if !hung.isEmpty then return .error s!"the analysis of the kernels of the seeds {hung} did not come back in 3 s; {what}"
   if ran == 0 then return .skipped s!"no launch ran C; {what}"
   return .holds what
 

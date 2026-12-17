@@ -112,7 +112,7 @@ def componentsBoth (_ : Unit) : IO Outcome := do
   let bad := os.filter (·.2 matches .refuted _)
   return match cases os with
     | .refuted w => .refuted s!"{bad.length} of {os.length} cases: {"; ".intercalate (bad.map (·.1))}. The first: {w}"
-    | o => o
+    | o => needsJit o
 
 /-! ### The launch in one call of C
 
@@ -222,7 +222,7 @@ def lastingBoth (_ : Unit) : IO Outcome := do
       let say := s!"{d}; {s32.launches + s64.launches} launches by {n32 + n64} kernel objects, {short} of which launch in one call of C; \
         {s32.stored + s64.stored} launches stored into the input that nothing else held"
       if s32.stored + s64.stored == 0 && jitWorks () then .error s!"no launch stored into its input: {say}"
-      else if short == 0 && jitWorks () then .error s!"no kernel object was launched in one call of C: {say}" else .holds say
+      else if short == 0 && jitWorks () then .error s!"no kernel object was launched in one call of C: {say}" else needsJit (.holds say)
     | o => o
 
 /-! ### Two outputs exchanged in place -/
@@ -438,7 +438,7 @@ def tests : List Test := [
   mk here% "in-place/two-outputs" (some ``Kernel.Lemmas.runAllInPlace_eq) (target% Host.Jit.launchWith)
     "Kernel.runAllInPlace of a kernel that exchanges the contents of two buffers, each the storage of an output, with a third output of its \
     own: distinct inputs, x also as y, x also as z, one tensor as all three, at 0 to 50000 entries, against the semantics; every input \
-    keeps its contents." (fun _ => return cases (exchanges p32 ++ exchanges p64)),
+    keeps its contents." (fun _ => return needsJit (cases (exchanges p32 ++ exchanges p64))),
   mk here% "in-place/operands" none (target% Host.Jit.launchOperandsWith)
     "KernelOps.launchOperands of a kernel with a real, eight integers and three buffers, and of one that only stores, by kernel objects that \
     last (so that the launches after the first are one call of C, Host.Jit.launchOn): distinct operands, the output also as x, \

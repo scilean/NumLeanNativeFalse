@@ -57,7 +57,8 @@ def Layer.name : Layer → String
 inductive Outcome where
   /-- The run-time body returned what the logical body says, on every input tried. -/
   | holds (detail : String := "")
-  /-- A difference: the witness says where. The theorem named by the test is false of what runs. -/
+  /-- A difference: the witness says where. The theorem named by the test is false of what runs. Only a comparison gives it: a launch that
+  could not be compared, a count that is not the expected one or an analysis that takes too long is an `error`. -/
   | refuted (witness : String)
   /-- The test does not apply to this machine. -/
   | skipped (why : String)
@@ -65,7 +66,7 @@ inductive Outcome where
   | error (msg : String)
   /-- No answer in the time allowed (set by the runner). -/
   | timeout (seconds : Nat)
-  /-- The process of the test died (set by the runner). -/
+  /-- The process of the test died (set by the runner, and by a test that starts processes). -/
   | crashed (how : String)
   deriving Repr, Inhabited
 
@@ -93,7 +94,7 @@ def Outcome.ofJson? (j : Json) : Option Outcome := do
   let d := ((j.getObjValAs? String "detail").toOption).getD ""
   match t with
   | "holds" => some (.holds d) | "refuted" => some (.refuted d) | "skipped" => some (.skipped d)
-  | "error" => some (.error d) | _ => none
+  | "error" => some (.error d) | "crashed" => some (.crashed d) | _ => none
 
 /-- The declaration a test targets, with where it and its run-time body are (module and line), so that a report can
 link to both. -/
@@ -281,18 +282,23 @@ package was built. -/
 def rejectedAtBuild (what : String) : Unit → IO Outcome :=
   fun _ => pure (.holds s!"rejected when the package is built: {what}")
 
-/-- The first refutation of a list of outcomes, else the first error, else `holds` with the count. -/
-def Outcome.all (os : List (String × Outcome)) : Outcome :=
+/-- The first refutation of a list of outcomes, else the first error, crash or timeout, else `holds` with the count, or `skipped` when
+every case is. -/
+def Outcome.all (os : List (String × Outcome)) : Outcome := Id.run do
   match os.find? fun o => o.2 matches .refuted _ with
   | some (n, .refuted w) => .refuted s!"{n}: {w}"
   | _ =>
-    match os.find? fun o => o.2 matches .error _ with
+    match os.find? fun o => o.2 matches .error _ | .crashed _ | .timeout _ with
+    | some (n, .crashed h) => .crashed s!"{n}: {h}"
     | some (n, o) => .error s!"{n}: {o.detail}"
     | none =>
+      let skipped := os.filter (·.2 matches .skipped _)
+      if let (n, o) :: _ := skipped then
+        if skipped.length == os.length then return .skipped s!"{n}: {o.detail}"
       -- a launch that did not run C although the logic allows it is said, also through a list of cases
       let saying (w : String) := (os.filter fun o => (o.2.detail.splitOn w).length > 1).length
       let count (w what : String) := if saying w == 0 then "" else s!", {saying w} with {what}"
-      .holds s!"{os.length} cases{count "no JIT" "no JIT"}{count "the C refuses" "a launch where the C refuses what the logic allows"}\
+      .holds s!"{os.length} cases{if skipped.isEmpty then "" else s!", {skipped.length} skipped"}{count "no JIT" "no JIT"}{count "the C refuses" "a launch where the C refuses what the logic allows"}\
         {count "(no text" "a kernel that has no text"}"
 
 /-- The variable by which the runner tells a test what `programUpToDate name` said. -/

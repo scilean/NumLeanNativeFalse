@@ -387,6 +387,9 @@ def digest (salt : Nat) : List (String × UInt64) :=
   [("x + 0.3 x", h (x + (0.3 : Float) • x)), ("map", h (x.map fun v => v ^ 3 - ROps.exp (v / 1000.0))),
    ("map, Float32", h' (y.map fun v => v ^ 2 / 3.0 - v)), ("A x", h (A *ᵥ v)), ("A A", h (AA *ᵥ v))]
 
+/-- The kernels of `digest` that the JIT compiles: those of the two maps. NumLean registers the kernels of the algebra. -/
+def poolKernels : Nat := 2
+
 def poolInner (_ : Unit) : IO Outcome := do
   let salts ← hide [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
   let serial := salts.map digest
@@ -394,7 +397,11 @@ def poolInner (_ : Unit) : IO Outcome := do
   let got := tasks.map (·.get)
   for (s, a, b) in salts.zip (serial.zip got) do
     if a != b then return .refuted s!"the operands {s}: {a} alone, {b} among ten tasks"
-  return .holds s!"{serial.map fun l => l.map (·.2)}"
+  -- a map whose kernel did not compile runs a Lean loop, without a team
+  let coded := (← Host.Jit.count 0).toNat + (← Host.Jit.count 1).toNat
+  let jit := jitWorks ()
+  if jit && coded != poolKernels then return .error s!"{coded} kernels of the JIT, not {poolKernels}: a map did not run C"
+  return .holds s!"{serial.map fun l => l.map (·.2)}{if jit then "" else " no JIT"}"
 
 def pool (_ : Unit) : IO Outcome := do
   let mut first : Option String := none
@@ -404,7 +411,8 @@ def pool (_ : Unit) : IO Outcome := do
       if (first.getD w) != w then return .refuted s!"NUMLEAN_THREADS = {t} gives {w}, 1 gives {first.getD ""}"
       first := some w
     | o => return o
-  return .holds "ten tasks of five operations each, in processes with 1, 2, 7 and 64 threads: the bits of the serial run"
+  let maps := if ((first.getD "").splitOn "no JIT").length > 1 then "the maps by a Lean loop (no JIT)" else "the maps by the JIT"
+  return .holds s!"ten tasks of five operations each, in processes with 1, 2, 7 and 64 threads: the bits of the serial run; {maps}"
 
 /-! ### The tests -/
 

@@ -124,7 +124,9 @@ unsafe def lastingImpl (k : Kernel) : { K : Kernel // K = k } :=
 
 /-- **The same kernel as an object that lives as long as the process**, as a constant of a program does: the launches in one call of C
 (`Host.Jit.launchOne`, `launchOneIn`) serve such objects only, from their second launch on. A kernel that a test makes is otherwise
-launched the general way each time. -/
+launched the general way each time. **Only for an object that no other thread has seen**, so before its first launch, which puts it into the
+memo of the process: the mark is written without a lock, and a count of references that another thread changes meanwhile corrupts the memory
+(`jit/concurrent` without a JIT died of it). -/
 @[implemented_by lastingImpl]
 def lasting (k : Kernel) : { K : Kernel // K = k } := ⟨k, rfl⟩
 
@@ -158,12 +160,13 @@ opaque shortIn [HasHostScalar R Rs] (k : Kernel) (params : Env R k.sig.params) (
 by a kernel object that lasts (`lasting`): the general way, then in one call of C (`Host.Jit.launchOne`). -/
 def launch [HasHostScalar R Rs] (X : Prec R) {out : Ty} (k : ElemKernel out) (params : Env R k.sig.params)
     (ins : Ins R k.sig.bufs) (gdims : List Nat) {m : Nat} (init : Tensor R (Fin m)) : Outcome :=
-  let K := k.toKernel
+  -- before the first launch, see `lasting`
+  let ⟨K', hK⟩ := lasting k.toKernel
+  let K := Kernel.built k.toKernel K' hK
   let spec := arr (K.evalTensorAt params ins gdims 0 init)
   let got := arr (K.run params ins gdims init (ElemKernel.Lemmas.independent_toKernel k params _ gdims m))
   let zeros : Tensor R (Fin (axesSize gdims * out.outWidth)) := Tensor.ofFn fun _ => 0
   let specNew := arr (K.evalTensorAt params ins gdims 0 zeros)
-  let ⟨K', hK⟩ := lasting K
   let gotNew := arr (k.runFlat params ins gdims K' hK)
   let gotAgain := arr (k.runFlat params ins (after gotNew gdims) K' hK)
   let gotAgain := if gotAgain.size == gotNew.size then gotAgain else #[]
@@ -178,6 +181,11 @@ def launch [HasHostScalar R Rs] (X : Prec R) {out : Ty} (k : ElemKernel out) (pa
     | _, _ => .holds s!"{X.name}, {m} values, {said}"
 
 end
+
+/-- `skipped` in the place of `holds` when launches ran the semantics for want of a JIT: for a test that is about compiled launches. -/
+def needsJit : Outcome → Outcome
+  | .holds d => if (d.splitOn "no JIT").length > 1 then .skipped s!"no launch ran C: {d}" else .holds d
+  | o => o
 
 /-- The outcomes of several cases: the first refutation, else the first error, else `holds`. -/
 def cases (os : List (String × Outcome)) : Outcome := Outcome.all os

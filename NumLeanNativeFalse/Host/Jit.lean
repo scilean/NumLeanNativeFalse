@@ -99,16 +99,19 @@ def inner (name : String) (env : Array (String × Option String)) (cwd : Option 
   if (out.stderr.splitOn "does not compute IEEE 754 arithmetic as it is written").length > 1 then return none
   match (out.stdout.splitOn "\n").find? (·.startsWith outcomeMarker) with
   | some l => return some (((Lean.Json.parse (l.drop outcomeMarker.length).toString).toOption.bind Outcome.ofJson?).getD (.error l))
-  | none => return some (.error s!"{name}: no outcome (exit code {out.exitCode}); {out.stderr.take 300}")
+  | none => return some (.crashed s!"{name}: no outcome (exit code {out.exitCode}); {out.stderr.take 300}")
 
 /-- The battery in a process; a program that stops is an error here. -/
 def run (env : Array (String × Option String)) : IO Outcome := do
   return (← inner "jit/inner/battery" env).getD (.error "the program stopped: the arithmetic is not IEEE 754")
 
-/-- The battery must hold and its counts must contain `want`. -/
+/-- No launch of the battery ran C. -/
+def noneByJit (d : String) : Bool := (d.splitOn " 0 by the JIT").length > 1
+
+/-- The battery must hold and its counts must contain `want`. Other counts are an error, no refutation: the bits were right. -/
 def expect (want : String) (o : Outcome) : Outcome :=
   match o with
-  | .holds d => if (d.splitOn want).length > 1 then .holds d else .refuted s!"expected \"{want}\", found \"{d}\""
+  | .holds d => if (d.splitOn want).length > 1 then .holds d else .error s!"expected \"{want}\", found \"{d}\""
   | o => o
 
 /-- The libraries in a cache, sorted by name. -/
@@ -120,7 +123,9 @@ def settings (_ : Unit) : IO Outcome := do
   let cache ← freshDir
   try
     let env (more : Array (String × Option String)) := #[("XDG_CACHE_HOME", some cache.toString)] ++ more
-    let cold := expect "compiled 34, loaded 0, refused 0" (← run (env #[]))
+    let first ← run (env #[])
+    if let .holds d := first then if noneByJit d then return .skipped s!"no JIT: {d}"
+    let cold := expect "compiled 34, loaded 0, refused 0" first
     let warm := expect "compiled 0, loaded 34, refused 0" (← run (env #[]))
     -- every library takes the place of the next one: each holds a text, of another kernel
     let libs ← libraries cache
@@ -144,15 +149,19 @@ def truncated (_ : Unit) : IO Outcome := do
   let cache ← freshDir
   try
     let env := #[("XDG_CACHE_HOME", some cache.toString)]
-    let _ ← run env
+    match ← run env with
+    | .holds d => if noneByJit d then return .skipped s!"no JIT: {d}"
+    | o => return o
     let libs ← libraries cache
     let bytes ← libs.mapM IO.FS.readBinFile
     let mut bad : List String := []
     for part in [0, 1, 4, 8, 12, 15] do
       for (l, b) in libs.zip bytes do IO.FS.writeBinFile l (b.extract 0 (b.size * part / 16))
       match ← run env with
-      | .holds _ => pure ()
-      | o => bad := bad ++ [s!"{part}/16 of each file: {o.detail}"]
+      | .holds d => if noneByJit d then return .error s!"{part}/16 of each file: no launch ran C"
+      -- other bits, or a process that the library killed
+      | .refuted w | .crashed w => bad := bad ++ [s!"{part}/16 of each file: {w}"]
+      | o => if bad.isEmpty then return .error s!"{part}/16 of each file: {o.detail}"
     return if bad.isEmpty then .holds "0 to 15 sixteenths of each library: compiled again" else .refuted s!"{bad}"
   finally IO.FS.removeDirAll cache
 
@@ -197,6 +206,7 @@ def flagTest (cc : String) (flags : List String) (_ : Unit) : IO Outcome := do
     let mut stops : List String := []
     let mut refused : List String := []
     let mut wrong : List String := []
+    let mut failed : List String := []
     for f in flags do
       let show' := if f.isEmpty then "no flag" else f
       let w ← wrapper dir cc f
@@ -207,10 +217,16 @@ def flagTest (cc : String) (flags : List String) (_ : Unit) : IO Outcome := do
       match o with
       | none => stops := stops ++ [show']
       | some (.holds d) =>
-        if (d.splitOn " 0 by the JIT").length > 1 then refused := refused ++ [show'] else right := right ++ [show']
-      | some o => wrong := wrong ++ [s!"{show'}: {o.detail}"]
+        if !noneByJit d then right := right ++ [show']
+        else if f.isEmpty then return .error s!"{cc} compiles no kernel, without any flag"
+        else refused := refused ++ [show']
+      | some (.refuted w) => wrong := wrong ++ [s!"{show'}: {w}"]
+      -- nothing was compared: a kernel that does not compile where others do, a process without an outcome
+      | some o => failed := failed ++ [s!"{show'}: {o.detail}"]
     let summary := s!"the right bits with {right}; the compiler refuses {refused}; the program stops with {stops}"
-    return if wrong.isEmpty then .holds summary else .refuted s!"other bits with {wrong}; {summary}"
+    let failure := if failed.isEmpty then "" else s!"not compared: {failed}; "
+    return if !wrong.isEmpty then .refuted s!"other bits with {wrong}; {failure}{summary}"
+      else if !failed.isEmpty then .error s!"{failure}{summary}" else .holds summary
   finally IO.FS.removeDirAll dir
 
 /-! ### The disk cache -/
@@ -236,6 +252,7 @@ def cacheTest (first : System.FilePath → String → IO (String × Array (Strin
     if seen1.isEmpty then return .error "the compiler was not called"
     match o with
     | some (.holds d) =>
+      if noneByJit d then return .error s!"{cc} compiles no kernel"
       if (d.splitOn "loaded 0").length > 1 then
         if seen1 == seen2 then return .holds s!"{cc}: both processes compiled with the flags {seen1}"
         return .holds s!"{cc}: the second process compiled again ({seen1}, then {seen2}): {d}"
@@ -370,7 +387,8 @@ def keptObjects (_ : Unit) : IO Outcome := do
       match compareBy bits64 show64 want got s!"object {j}, the {what} launch" with
       | .holds _ => pure ()
       | o => return o
-  if served == 0 && jitWorks () then return .error "no object was launched in one call of C"
+  if !jitWorks () then return .skipped "no JIT: no launch ran C"
+  if served == 0 then return .error "no object was launched in one call of C"
   return .holds s!"6000 kernel objects that last, {served} launched in one call of C from the second launch on"
 
 /-! ### First launches at once -/
@@ -390,7 +408,8 @@ def concurrent (_ : Unit) : IO Outcome := do
   let compiled ← Host.Jit.count 0
   match cases os with
   | .holds _ => return if compiled == 8 then .holds s!"{os.length} launches of 8 kernels from 12 tasks, 8 compilations"
-      else .refuted s!"{compiled} compilations of 8 kernels"
+      else if !jitWorks () then .skipped "no JIT: no launch ran C"
+      else .error s!"{compiled} compilations of 8 kernels"
   | o => return o
 
 def concurrentTest (_ : Unit) : IO Outcome := do

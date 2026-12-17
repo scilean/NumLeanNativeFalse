@@ -66,16 +66,19 @@ def inner (_ : Unit) : IO Outcome := do
   let a64 ← hide (-1.3 : Float)
   let os ← hide ([0, 1, 7, 20000].flatMap fun n => sized n a32 a64)
   match cases os with
-  | .holds d => return .holds s!"{d}; {(← Host.Jit.count 0) + (← Host.Jit.count 1)} kernels of the JIT"
+  | .holds d =>
+    let kernels := (← Host.Jit.count 0) + (← Host.Jit.count 1)
+    -- asked after the count: it compiles a kernel of its own
+    return .holds s!"{d}; {kernels} kernels of the JIT{if jitWorks () then "" else " (no JIT)"}"
   | o => return o
 
-/-- With the JIT, which must have served the kernels, and without it. -/
+/-- With the JIT, which must have served the kernels, and without it. The process of the first has the default settings, whatever this one
+has, so it says itself whether its JIT works. -/
 def generic (_ : Unit) : IO Outcome := do
   let on := (← JitTests.inner "jit/inner/generic" #[]).getD (.error "the program stopped")
   let off := (← JitTests.inner "jit/inner/generic" #[("NUMLEAN_JIT", some "off")]).getD (.error "the program stopped")
-  let want := if jitWorks () then "; 12 kernels of the JIT" else "; 0 kernels of the JIT"
-  return match JitTests.expect want on, JitTests.expect "; 0 kernels of the JIT" off with
-  | .holds d, .holds _ => .holds s!"{d}; the same with NUMLEAN_JIT=off{if jitWorks () then "" else " (no JIT)"}"
+  return match needsJit on, JitTests.expect "; 0 kernels of the JIT" off with
+  | .holds d, .holds _ => JitTests.expect "; 12 kernels of the JIT" (.holds s!"{d}; the same with NUMLEAN_JIT=off")
   | .holds _, o => o
   | o, _ => o
 

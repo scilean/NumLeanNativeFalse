@@ -115,7 +115,8 @@ def inPlaceLaunch : Gap where
   kind := "attached code"
   doc := "Kernel.runInPlace, runAllInPlace and updateVia launch on the storage of an input when the caller proves Kernel.InPlaceAll. The \
     C writes there when nothing else holds the storage and copies it first otherwise (numlean_jit_finish, launch_one_in, \
-    launch_on): that it counts the references rightly, also when the same tensor is another input of the launch, is believed."
+    launch_on): that it counts the references rightly, also when the same tensor is another input of the launch, is believed. A device launch \
+    stores into the buffer of an input in the same way, by OpenCL from the same printer."
   decls := [target% KernelLang.Host.Jit.launchWith, target% KernelLang.Host.Jit.launchOperandsWith]
   status := "refuted for elements of several scalars: the printed store writes the components one after the other (Certified.InPlaceStore, InPlaceMap)"
 
